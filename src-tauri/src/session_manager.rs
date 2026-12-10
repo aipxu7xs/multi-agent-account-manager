@@ -8058,11 +8058,9 @@ impl SessionManager {
               next_frozen.remove(&active_label);
             }
           }
-          if locked.modal_active && cached_raised != "manager" {
+          if locked.modal_active {
             if let Some(mgr_wv) = app.get_webview("manager") {
-              platform::raise_desktop_webview_to_front(&mgr_wv);
               let _ = mgr_wv.set_focus();
-              next_raised = "manager".to_string();
             }
           }
         } else {
@@ -8089,7 +8087,9 @@ impl SessionManager {
         }
       }
     } else if let Some(mgr_wv) = app.get_webview("manager") {
-      if cached_raised != "manager" {
+      // No account WebView is visible: manager is already the only child.
+      // Raising it here blocks for seconds while WebView2 is still initializing.
+      if !next_visible.is_empty() && cached_raised != "manager" {
         platform::raise_desktop_webview_to_front(&mgr_wv);
         next_raised = "manager".to_string();
       }
