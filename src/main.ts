@@ -18184,32 +18184,78 @@ function groupModalVisualSignature(s: ManagerSnapshot): string {
   });
 }
 
-async function bootstrap(): Promise<void> {
-  await listen<ManagerSnapshot>("manager-state-changed", (event) => {
-    const prevSnapshot = snapshot;
-    const nextSnapshot = event.payload;
-    if (
-      modal.kind === "group" &&
-      !modal.saving &&
-      prevSnapshot &&
-      groupModalVisualSignature(prevSnapshot) === groupModalVisualSignature(nextSnapshot)
-    ) {
-      snapshot = nextSnapshot;
-      syncViewModeFromSnapshot(snapshot);
-      if (snapshot.activeAccount || !snapshot.switchingAccount) {
-        optimisticSwitching = null;
-      }
-      return;
-    }
-    saveScrollPosition();
+const MANAGER_STATE_RENDER_INTERVAL_MS = 80;
+let pendingManagerSnapshot: ManagerSnapshot | null = null;
+let managerRenderTimer: number | null = null;
+let lastManagerRenderAt = 0;
+
+function managerStateVisualKey(state: ManagerSnapshot | null): string {
+  if (!state) return "";
+  const active = state.activeAccount;
+  return [
+    state.platform,
+    viewMode,
+    modal.kind,
+    state.activeGroupId ?? "",
+    state.switchingAccount ? "1" : "0",
+    active ? `${active.providerId}:${active.uuid}` : "",
+    state.groupChats.length,
+    state.accounts.length,
+  ].join("|");
+}
+
+function applyManagerStateEvent(nextSnapshot: ManagerSnapshot): void {
+  const prevSnapshot = snapshot;
+  if (
+    modal.kind === "group" &&
+    !modal.saving &&
+    prevSnapshot &&
+    groupModalVisualSignature(prevSnapshot) === groupModalVisualSignature(nextSnapshot)
+  ) {
     snapshot = nextSnapshot;
-    syncAndroidDocumentZoom(clampUiZoomPercent(snapshot.settings.uiZoomPercent));
     syncViewModeFromSnapshot(snapshot);
     if (snapshot.activeAccount || !snapshot.switchingAccount) {
       optimisticSwitching = null;
     }
-    render();
-    restoreScrollPosition();
+    return;
+  }
+  saveScrollPosition();
+  snapshot = nextSnapshot;
+  syncAndroidDocumentZoom(clampUiZoomPercent(snapshot.settings.uiZoomPercent));
+  syncViewModeFromSnapshot(snapshot);
+  if (snapshot.activeAccount || !snapshot.switchingAccount) {
+    optimisticSwitching = null;
+  }
+  render();
+  restoreScrollPosition();
+}
+
+function flushManagerStateRender(): void {
+  managerRenderTimer = null;
+  const next = pendingManagerSnapshot;
+  pendingManagerSnapshot = null;
+  if (!next) return;
+  lastManagerRenderAt = performance.now();
+  applyManagerStateEvent(next);
+}
+
+async function bootstrap(): Promise<void> {
+  await listen<ManagerSnapshot>("manager-state-changed", (event) => {
+    const next = event.payload;
+    const structuralChange =
+      !snapshot || managerStateVisualKey(snapshot) !== managerStateVisualKey(next);
+    pendingManagerSnapshot = next;
+    if (structuralChange) {
+      if (managerRenderTimer !== null) window.clearTimeout(managerRenderTimer);
+      flushManagerStateRender();
+      return;
+    }
+    if (managerRenderTimer !== null) return;
+    const elapsed = performance.now() - lastManagerRenderAt;
+    managerRenderTimer = window.setTimeout(
+      flushManagerStateRender,
+      Math.max(0, MANAGER_STATE_RENDER_INTERVAL_MS - elapsed),
+    );
   });
 
   await listen<DownloadNoticeEvent>("download-event", (event) => {

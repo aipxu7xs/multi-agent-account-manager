@@ -41,6 +41,7 @@ const MAX_GROUP_MEMBERS: usize = 30;
 const BROWSER_LOGIN_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(600);
 const REVIEW_INLINE_CHAR_LIMIT: usize = 1200;
 const REVIEW_FALLBACK_CHAR_LIMIT: usize = 4500;
+const SNAPSHOT_EMIT_INTERVAL_MS: u64 = 80;
 #[cfg_attr(not(desktop), allow(dead_code))]
 const AUTO_ROUTE_STICKY_MAX_USED_PCT: u8 = 85;
 #[cfg_attr(not(desktop), allow(dead_code))]
@@ -5946,6 +5947,9 @@ pub struct SessionManager {
   alerted_account_states: std::sync::Mutex<HashSet<(AccountKey, String)>>,
   store_mutation_version: AtomicU64,
   last_pushed_mutation_version: AtomicU64,
+  snapshot_emit_last_ms: Arc<AtomicU64>,
+  snapshot_emit_pending: Arc<AtomicBool>,
+  pending_snapshot: Arc<std::sync::Mutex<Option<ManagerSnapshot>>>,
   auth_sync_push_seq: AtomicU64,
   last_resume_pull_ms: AtomicU64,
   webdav_sync_lock: tokio::sync::Mutex<()>,
@@ -6022,6 +6026,9 @@ impl SessionManager {
       alerted_account_states: std::sync::Mutex::new(HashSet::new()),
       store_mutation_version: AtomicU64::new(0),
       last_pushed_mutation_version: AtomicU64::new(0),
+      snapshot_emit_last_ms: Arc::new(AtomicU64::new(0)),
+      snapshot_emit_pending: Arc::new(AtomicBool::new(false)),
+      pending_snapshot: Arc::new(std::sync::Mutex::new(None)),
       auth_sync_push_seq: AtomicU64::new(0),
       last_resume_pull_ms: AtomicU64::new(0),
       webdav_sync_lock: tokio::sync::Mutex::new(()),
@@ -7131,7 +7138,33 @@ impl SessionManager {
   }
 
   fn emit_snapshot(&self, app: &AppHandle, snap: &ManagerSnapshot) {
-    let _ = app.emit("manager-state-changed", snap);
+    let now = now_ms();
+    let last = self.snapshot_emit_last_ms.load(Ordering::SeqCst);
+    if last == 0 || now.saturating_sub(last) >= SNAPSHOT_EMIT_INTERVAL_MS {
+      self.snapshot_emit_last_ms.store(now, Ordering::SeqCst);
+      let _ = app.emit("manager-state-changed", snap);
+      return;
+    }
+    if let Ok(mut guard) = self.pending_snapshot.lock() {
+      *guard = Some(snap.clone());
+    }
+    if self.snapshot_emit_pending.swap(true, Ordering::SeqCst) {
+      return;
+    }
+    let pending = Arc::clone(&self.snapshot_emit_pending);
+    let last_shared = Arc::clone(&self.snapshot_emit_last_ms);
+    let snap_shared = Arc::clone(&self.pending_snapshot);
+    let app_bg = app.clone();
+    let delay = SNAPSHOT_EMIT_INTERVAL_MS.saturating_sub(now.saturating_sub(last));
+    tauri::async_runtime::spawn(async move {
+      tokio::time::sleep(std::time::Duration::from_millis(delay)).await;
+      pending.store(false, Ordering::SeqCst);
+      let latest = snap_shared.lock().ok().and_then(|mut guard| guard.take());
+      last_shared.store(now_ms(), Ordering::SeqCst);
+      if let Some(latest) = latest {
+        let _ = app_bg.emit("manager-state-changed", latest);
+      }
+    });
   }
 
   pub async fn get_snapshot(&self) -> ManagerSnapshot {
