@@ -66,8 +66,18 @@ struct TrayItems {
 }
 
 #[tauri::command]
-async fn get_manager_state(mgr: State<'_, Arc<SessionManager>>) -> Result<ManagerSnapshot, String> {
-  Ok(mgr.get_snapshot().await)
+async fn get_manager_state(
+  app: AppHandle,
+  mgr: State<'_, Arc<SessionManager>>,
+) -> Result<ManagerSnapshot, String> {
+  let started = std::time::Instant::now();
+  let snap = mgr.get_snapshot().await;
+  perf_log::log_event(
+    &app,
+    "command",
+    json!({ "name": "get_manager_state", "ms": started.elapsed().as_millis() }),
+  );
+  Ok(snap)
 }
 
 #[tauri::command]
@@ -76,7 +86,14 @@ async fn select_provider(
   mgr: State<'_, Arc<SessionManager>>,
   provider_id: String,
 ) -> Result<ManagerSnapshot, String> {
-  mgr.select_provider(&app, &provider_id).await
+  let started = std::time::Instant::now();
+  let result = mgr.select_provider(&app, &provider_id).await;
+  perf_log::log_event(
+    &app,
+    "command",
+    json!({ "name": "select_provider", "ms": started.elapsed().as_millis(), "ok": result.is_ok() }),
+  );
+  result
 }
 
 #[tauri::command]
@@ -752,7 +769,14 @@ async fn switch_account(
   provider_id: String,
   uuid: String,
 ) -> Result<ManagerSnapshot, String> {
-  mgr.switch_account(&app, &provider_id, &uuid).await
+  let started = std::time::Instant::now();
+  let result = mgr.switch_account(&app, &provider_id, &uuid).await;
+  perf_log::log_event(
+    &app,
+    "command",
+    json!({ "name": "switch_account", "ms": started.elapsed().as_millis(), "ok": result.is_ok() }),
+  );
+  result
 }
 
 #[tauri::command]
@@ -761,7 +785,14 @@ async fn set_modal_active(
   mgr: State<'_, Arc<SessionManager>>,
   active: bool,
 ) -> Result<ManagerSnapshot, String> {
-  mgr.set_modal_active(&app, active).await
+  let started = std::time::Instant::now();
+  let result = mgr.set_modal_active(&app, active).await;
+  perf_log::log_event(
+    &app,
+    "command",
+    json!({ "name": "set_modal_active", "ms": started.elapsed().as_millis(), "ok": result.is_ok() }),
+  );
+  result
 }
 
 #[tauri::command]
@@ -2030,7 +2061,14 @@ async fn select_group_chat(
   if webview.label() != "manager" {
     return Err("仅账号管理页可以切换群聊".to_string());
   }
-  mgr.select_group_chat(&app, group_id).await
+  let started = std::time::Instant::now();
+  let result = mgr.select_group_chat(&app, group_id).await;
+  perf_log::log_event(
+    &app,
+    "command",
+    json!({ "name": "select_group_chat", "ms": started.elapsed().as_millis(), "ok": result.is_ok() }),
+  );
+  result
 }
 
 #[tauri::command]
@@ -2370,6 +2408,9 @@ async fn window_control(
     };
     match action.as_str() {
       "start_dragging" => {
+        let _ = win.unminimize();
+        let _ = win.show();
+        let _ = win.set_focus();
         win.start_dragging().map_err(|e| format!("窗口拖拽失败: {e}"))?;
       }
       "minimize" => {

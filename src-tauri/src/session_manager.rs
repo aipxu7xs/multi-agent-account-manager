@@ -52,7 +52,7 @@ const DESKTOP_WEBVIEW_TOP_OFFSET: f64 = 52.0;
 #[cfg(desktop)]
 const DESKTOP_RIGHT_DRAWER_WIDTH: f64 = 258.0;
 #[cfg(desktop)]
-const GROUP_MAX_CONCURRENT_WORKERS: usize = 6;
+const GROUP_MAX_CONCURRENT_WORKERS: usize = 4;
 #[cfg(desktop)]
 const MAX_CONCURRENT_PREWARMS: usize = 3;
 
@@ -5997,7 +5997,11 @@ pub struct SessionManager {
 impl SessionManager {
   pub fn new(app_data_dir: PathBuf) -> Self {
     let store_path = app_data_dir.join("accounts.json");
-    let loaded = load_or_migrate_store(&store_path);
+    let mut loaded = load_or_migrate_store(&store_path);
+    #[cfg(windows)]
+    if loaded.store.settings.max_warm_desktop_views > 8 {
+      loaded.store.settings.max_warm_desktop_views = 8;
+    }
     crate::providers::sync_custom_providers(&loaded.store.custom_providers);
     let initial_minimize = loaded.store.settings.minimize_to_tray;
     let initial_auto_approve = loaded.store.settings.auto_approve;
@@ -8043,6 +8047,7 @@ impl SessionManager {
       }
     }
 
+    let active_present = active_committed_label.is_some();
     if let Some(active_label) = active_committed_label {
       if let Some(acc_wv) = app.get_webview(&active_label) {
         if locked.modal_active || right_phys <= 1 || wv_height_phys <= 1 {
@@ -8108,6 +8113,7 @@ impl SessionManager {
         }
       }
     }
+    let visible_after = next_visible.len();
     if let Ok(mut guard) = locked.desktop_layout_visible_labels.lock() {
       *guard = next_visible;
     }
@@ -8129,6 +8135,11 @@ impl SessionManager {
       serde_json::json!({
         "ms": layout_started.elapsed().as_millis(),
         "skipped": false,
+        "warm": locked.warm_pool.len(),
+        "visible_before": cached_visible.len(),
+        "visible_after": visible_after,
+        "active": active_present,
+        "modal": locked.modal_active,
       }),
     );
   }
