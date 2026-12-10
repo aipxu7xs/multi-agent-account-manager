@@ -5,6 +5,7 @@ mod group_transport;
 #[cfg(desktop)]
 mod im_channel;
 mod note_agent;
+mod perf_log;
 mod platform;
 mod protocol_client;
 mod protocol_cue;
@@ -23,6 +24,7 @@ mod sync_bundle;
 mod updater;
 
 use platform::ProxyTestResult;
+use serde_json::json;
 use session_manager::{
   CachedMediaPayload, ImportSyncBundleResponse, ManagerSnapshot, ScanQrResult, SessionManager,
   APP_TITLE,
@@ -45,6 +47,12 @@ use updater::{InstallUpdateOutcome, InstallUpdateRequest, UpdateCheckResult};
 
 #[cfg(desktop)]
 static QUIT_REQUESTED: AtomicBool = AtomicBool::new(false);
+
+#[tauri::command]
+fn write_perf_logs(app: AppHandle, lines: Vec<String>) -> Result<(), String> {
+  perf_log::append_lines(&app, lines);
+  Ok(())
+}
 
 #[cfg(desktop)]
 struct TrayItems {
@@ -2564,7 +2572,13 @@ pub fn run() {
               let app_inner = app_for_resize.clone();
               let mgr_inner = Arc::clone(&mgr_for_resize);
               tauri::async_runtime::spawn(async move {
+                let started = std::time::Instant::now();
                 mgr_inner.recompute_desktop_bounds(&app_inner).await;
+                perf_log::log_event(
+                  &app_inner,
+                  "window_focused",
+                  json!({ "recompute_ms": started.elapsed().as_millis() }),
+                );
                 mgr_inner.trigger_silent_sync(&app_inner, false).await;
                 mgr_inner.trigger_cloud_pull_on_resume(&app_inner, 60_000);
               });
@@ -2646,6 +2660,7 @@ pub fn run() {
       Ok(())
     })
     .invoke_handler(tauri::generate_handler![
+      write_perf_logs,
       get_manager_state,
       select_provider,
       add_account,

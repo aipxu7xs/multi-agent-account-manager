@@ -18,6 +18,27 @@ function localizeAccountAlias(alias: string | null | undefined): string {
   return clean === "已登录账号" ? t("已登录账号") : (alias ?? "");
 }
 import "./styles.css";
+
+const PERF_LOG_BUFFER_LIMIT = 600;
+const perfLogBuffer: string[] = [];
+let perfLogFlushTimer: number | null = null;
+
+function perfLog(event: string, detail: Record<string, unknown> = {}): void {
+  perfLogBuffer.push(
+    JSON.stringify({ ts_ms: Date.now(), source: "frontend", event, detail })
+  );
+  if (perfLogBuffer.length > PERF_LOG_BUFFER_LIMIT) perfLogBuffer.shift();
+  if (perfLogFlushTimer !== null) return;
+  perfLogFlushTimer = window.setTimeout(() => {
+    perfLogFlushTimer = null;
+    const lines = perfLogBuffer.splice(0);
+    if (lines.length === 0) return;
+    void invoke("write_perf_logs", { lines }).catch(() => {});
+  }, 5000);
+}
+
+(window as unknown as { __diehaoPerfLogs?: string[] }).__diehaoPerfLogs = perfLogBuffer;
+
 import type {
   AccountKey,
   AccountRecord,
@@ -5058,6 +5079,8 @@ async function callCommand(
   args: Record<string, unknown> = {},
   optimisticTarget: AccountKey | null = null
 ): Promise<boolean> {
+  const commandStarted = performance.now();
+  let commandOk = false;
   const isNavCmd =
     cmd === "switch_account" || cmd === "select_group_chat" || cmd === "select_provider";
   const isGroupSendCmd = cmd === "send_group_message";
@@ -5077,6 +5100,7 @@ async function callCommand(
       if (myGen !== navSwitchGen) return true;
       snapshot = nextSnap;
       syncViewModeFromSnapshot(snapshot);
+      commandOk = true;
       return true;
     } catch (err) {
       if (myGen === navSwitchGen && snapshot) {
@@ -5084,6 +5108,11 @@ async function callCommand(
       }
       return false;
     } finally {
+      perfLog("command", {
+        name: cmd,
+        durationMs: Math.round((performance.now() - commandStarted) * 10) / 10,
+        ok: commandOk,
+      });
       if (myGen === navSwitchGen) {
         optimisticSwitching = null;
         scheduleManagerRenderNow();
@@ -5096,6 +5125,7 @@ async function callCommand(
     try {
       snapshot = await invoke<ManagerSnapshot>(cmd, args);
       syncViewModeFromSnapshot(snapshot);
+      commandOk = true;
       return true;
     } catch (err) {
       if (snapshot) {
@@ -5103,6 +5133,11 @@ async function callCommand(
       }
       return false;
     } finally {
+      perfLog("command", {
+        name: cmd,
+        durationMs: Math.round((performance.now() - commandStarted) * 10) / 10,
+        ok: commandOk,
+      });
       scheduleManagerRenderNow();
       restoreScrollPosition();
     }
@@ -5121,6 +5156,7 @@ async function callCommand(
   try {
     snapshot = await invoke<ManagerSnapshot>(cmd, args);
     syncViewModeFromSnapshot(snapshot);
+    commandOk = true;
     return true;
   } catch (err) {
     if (
@@ -5141,6 +5177,11 @@ async function callCommand(
     }
     return false;
   } finally {
+    perfLog("command", {
+      name: cmd,
+      durationMs: Math.round((performance.now() - commandStarted) * 10) / 10,
+      ok: commandOk,
+    });
     optimisticSwitching = null;
     busy = false;
     scheduleManagerRenderNow();
@@ -11011,6 +11052,7 @@ function renderGroupRightStage(state: ManagerSnapshot): string {
 function render(): void {
   const root = document.querySelector<HTMLElement>("#app");
   if (!root || !snapshot) return;
+  const renderStarted = performance.now();
   const sameModal = modal.kind !== "none" && modal.kind === lastRenderedModalKind;
   saveScrollPosition(sameModal);
 
@@ -11196,6 +11238,11 @@ function render(): void {
   } else if (activeQuotaHoverKey) {
     hideQuotaHoverPopover();
   }
+  perfLog("render", {
+    durationMs: Math.round((performance.now() - renderStarted) * 10) / 10,
+    modal: modal.kind,
+    view: viewMode,
+  });
 }
 
 function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
@@ -18299,10 +18346,16 @@ function scheduleManagerRenderNow(): void {
 }
 
 async function bootstrap(): Promise<void> {
+  perfLog("bootstrap");
   await listen<ManagerSnapshot>("manager-state-changed", (event) => {
     const next = event.payload;
     const structuralChange =
       !snapshot || managerStateVisualKey(snapshot) !== managerStateVisualKey(next);
+    perfLog("state-event", {
+      structural: structuralChange,
+      groupCount: next.groupChats.length,
+      messageCount: next.groupChats.reduce((sum, g) => sum + g.messages.length, 0),
+    });
     pendingManagerSnapshot = next;
     if (structuralChange) {
       if (managerRenderTimer !== null) window.clearTimeout(managerRenderTimer);
