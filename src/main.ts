@@ -1546,6 +1546,8 @@ let modal: ModalMode = { kind: "none" };
 let modalReturnStack: ModalMode[] = [];
 let optimisticSwitching: AccountKey | null = null;
 let busy = false;
+let modalOpenInFlight = false;
+let lastModalOpenAt = 0;
 let viewMode: "provider" | "groups" = "provider";
 let mobileGroupListOpen = false;
 type MobileTab = "messages" | "contacts" | "me";
@@ -4998,6 +5000,15 @@ async function setModal(
   next: ModalMode,
   opts?: { preserveReturnStack?: boolean }
 ): Promise<void> {
+  if (next.kind !== "none") {
+    const now = performance.now();
+    if (modalOpenInFlight || now - lastModalOpenAt < 350) return;
+    modalOpenInFlight = true;
+    lastModalOpenAt = now;
+    window.setTimeout(() => {
+      modalOpenInFlight = false;
+    }, 5000);
+  }
   if (modal.kind === "sync" && next.kind !== "sync" && modal.lanShareInfo) {
     void invoke("stop_lan_sync_share").catch(() => {});
   }
@@ -5051,6 +5062,7 @@ async function setModal(
     }
   }
   render();
+  modalOpenInFlight = false;
   if (next.kind === "add" || next.kind === "rename") {
     const input = document.querySelector<HTMLInputElement>("#modal-alias-input");
     if (input) {
@@ -5081,10 +5093,12 @@ async function callCommand(
 ): Promise<boolean> {
   const commandStarted = performance.now();
   let commandOk = false;
+  if (busy) return false;
   const isNavCmd =
     cmd === "switch_account" || cmd === "select_group_chat" || cmd === "select_provider";
   const isGroupSendCmd = cmd === "send_group_message";
   if (isNavCmd) {
+    busy = true;
     const myGen = ++navSwitchGen;
     saveScrollPosition();
     if (optimisticTarget) {
@@ -5113,6 +5127,7 @@ async function callCommand(
         durationMs: Math.round((performance.now() - commandStarted) * 10) / 10,
         ok: commandOk,
       });
+      busy = false;
       if (myGen === navSwitchGen) {
         optimisticSwitching = null;
         scheduleManagerRenderNow();
@@ -5121,6 +5136,7 @@ async function callCommand(
     }
   }
   if (isGroupSendCmd) {
+    busy = true;
     saveScrollPosition();
     try {
       snapshot = await invoke<ManagerSnapshot>(cmd, args);
@@ -5138,11 +5154,11 @@ async function callCommand(
         durationMs: Math.round((performance.now() - commandStarted) * 10) / 10,
         ok: commandOk,
       });
+      busy = false;
       scheduleManagerRenderNow();
       restoreScrollPosition();
     }
   }
-  if (busy) return false;
   busy = true;
   saveScrollPosition();
   if (optimisticTarget) {

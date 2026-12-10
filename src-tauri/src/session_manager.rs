@@ -5464,6 +5464,12 @@ struct InnerState {
   desktop_layout_signature: std::sync::Mutex<String>,
   #[cfg(desktop)]
   desktop_layout_visible_labels: std::sync::Mutex<HashSet<String>>,
+  #[cfg(desktop)]
+  desktop_layout_bounds: std::sync::Mutex<HashMap<String, (i32, i32, u32, u32)>>,
+  #[cfg(desktop)]
+  desktop_layout_frozen_labels: std::sync::Mutex<HashSet<String>>,
+  #[cfg(desktop)]
+  desktop_layout_raised_label: std::sync::Mutex<String>,
   #[cfg_attr(not(desktop), allow(dead_code))]
   desktop_drawer_open: bool,
   #[cfg_attr(not(desktop), allow(dead_code))]
@@ -6101,6 +6107,12 @@ impl SessionManager {
         desktop_layout_signature: std::sync::Mutex::new(String::new()),
         #[cfg(desktop)]
         desktop_layout_visible_labels: std::sync::Mutex::new(HashSet::new()),
+        #[cfg(desktop)]
+        desktop_layout_bounds: std::sync::Mutex::new(HashMap::new()),
+        #[cfg(desktop)]
+        desktop_layout_frozen_labels: std::sync::Mutex::new(HashSet::new()),
+        #[cfg(desktop)]
+        desktop_layout_raised_label: std::sync::Mutex::new(String::new()),
         desktop_drawer_open: false,
         desktop_left_pane_width: LEFT_PANE_WIDTH,
         desktop_top_offset: DESKTOP_WEBVIEW_TOP_OFFSET,
@@ -7941,19 +7953,41 @@ impl SessionManager {
       return;
     }
 
-    if let Some(mgr_wv) = app.get_webview("manager") {
-      let _ = mgr_wv.set_bounds(tauri::Rect {
-        position: tauri::PhysicalPosition::new(0, 0).into(),
-        size: tauri::PhysicalSize::new(phys_size.width, phys_size.height).into(),
-      });
-    }
-
     let cached_visible = locked
       .desktop_layout_visible_labels
       .lock()
       .map(|guard| guard.clone())
       .unwrap_or_default();
+    let cached_bounds = locked
+      .desktop_layout_bounds
+      .lock()
+      .map(|guard| guard.clone())
+      .unwrap_or_default();
+    let cached_frozen = locked
+      .desktop_layout_frozen_labels
+      .lock()
+      .map(|guard| guard.clone())
+      .unwrap_or_default();
+    let cached_raised = locked
+      .desktop_layout_raised_label
+      .lock()
+      .map(|guard| guard.clone())
+      .unwrap_or_default();
     let mut next_visible = HashSet::new();
+    let mut next_bounds = cached_bounds.clone();
+    let mut next_frozen = cached_frozen.clone();
+    let mut next_raised = cached_raised.clone();
+
+    if let Some(mgr_wv) = app.get_webview("manager") {
+      let mgr_rect = (0, 0, phys_size.width, phys_size.height);
+      if cached_bounds.get("manager") != Some(&mgr_rect) {
+        let _ = mgr_wv.set_bounds(tauri::Rect {
+          position: tauri::PhysicalPosition::new(0, 0).into(),
+          size: tauri::PhysicalSize::new(phys_size.width, phys_size.height).into(),
+        });
+      }
+      next_bounds.insert("manager".to_string(), mgr_rect);
+    }
     for entry in locked.warm_pool.values() {
       let keep_visible = Some(&entry.webview_label) == active_committed_label.as_ref()
         || (stage_loading_behind && Some(&entry.webview_label) == active_loading_label.as_ref());
@@ -7964,10 +7998,14 @@ impl SessionManager {
         && locked.in_flight_group_members.contains_key(&entry.account_key);
       if keep_group_behind {
         if let Some(wv) = app.get_webview(&entry.webview_label) {
-          let _ = wv.set_bounds(tauri::Rect {
-            position: tauri::PhysicalPosition::new(left_phys as i32, top_phys as i32).into(),
-            size: tauri::PhysicalSize::new(right_phys, wv_height_phys).into(),
-          });
+          let rect = (left_phys as i32, top_phys as i32, right_phys, wv_height_phys);
+          if cached_bounds.get(&entry.webview_label) != Some(&rect) {
+            let _ = wv.set_bounds(tauri::Rect {
+              position: tauri::PhysicalPosition::new(rect.0, rect.1).into(),
+              size: tauri::PhysicalSize::new(rect.2, rect.3).into(),
+            });
+          }
+          next_bounds.insert(entry.webview_label.clone(), rect);
           if !cached_visible.contains(&entry.webview_label) {
             let _ = wv.show();
           }
@@ -7978,10 +8016,14 @@ impl SessionManager {
           let offscreen_x = (phys_size.width.max(3000) + 1200) as i32;
           let park_w = right_phys.max(800);
           let park_h = wv_height_phys.max(600);
-          let _ = wv.set_bounds(tauri::Rect {
-            position: tauri::PhysicalPosition::new(offscreen_x, top_phys as i32).into(),
-            size: tauri::PhysicalSize::new(park_w, park_h).into(),
-          });
+          let rect = (offscreen_x, top_phys as i32, park_w, park_h);
+          if cached_bounds.get(&entry.webview_label) != Some(&rect) {
+            let _ = wv.set_bounds(tauri::Rect {
+              position: tauri::PhysicalPosition::new(rect.0, rect.1).into(),
+              size: tauri::PhysicalSize::new(rect.2, rect.3).into(),
+            });
+          }
+          next_bounds.insert(entry.webview_label.clone(), rect);
           if !cached_visible.contains(&entry.webview_label) {
             let _ = wv.show();
           }
@@ -8007,28 +8049,49 @@ impl SessionManager {
           if cached_visible.contains(&active_label) {
             let _ = acc_wv.hide();
           }
-          Self::set_right_webview_input_frozen(&acc_wv, locked.modal_active);
-          if locked.modal_active {
+          if cached_frozen.contains(&active_label) != locked.modal_active {
+            Self::set_right_webview_input_frozen(&acc_wv, locked.modal_active);
+            if locked.modal_active {
+              next_frozen.insert(active_label.clone());
+            } else {
+              next_frozen.remove(&active_label);
+            }
+          }
+          if locked.modal_active && cached_raised != "manager" {
             if let Some(mgr_wv) = app.get_webview("manager") {
               platform::raise_desktop_webview_to_front(&mgr_wv);
               let _ = mgr_wv.set_focus();
+              next_raised = "manager".to_string();
             }
           }
         } else {
-          let _ = acc_wv.set_bounds(tauri::Rect {
-            position: tauri::PhysicalPosition::new(left_phys as i32, top_phys as i32).into(),
-            size: tauri::PhysicalSize::new(right_phys, wv_height_phys).into(),
-          });
+          let rect = (left_phys as i32, top_phys as i32, right_phys, wv_height_phys);
+          if cached_bounds.get(&active_label) != Some(&rect) {
+            let _ = acc_wv.set_bounds(tauri::Rect {
+              position: tauri::PhysicalPosition::new(rect.0, rect.1).into(),
+              size: tauri::PhysicalSize::new(rect.2, rect.3).into(),
+            });
+          }
+          next_bounds.insert(active_label.clone(), rect);
           if !cached_visible.contains(&active_label) {
             let _ = acc_wv.show();
           }
-          platform::raise_desktop_webview_to_front(&acc_wv);
-          Self::set_right_webview_input_frozen(&acc_wv, false);
+          if cached_raised != active_label {
+            platform::raise_desktop_webview_to_front(&acc_wv);
+            next_raised = active_label.clone();
+          }
+          if cached_frozen.contains(&active_label) {
+            Self::set_right_webview_input_frozen(&acc_wv, false);
+            next_frozen.remove(&active_label);
+          }
           next_visible.insert(active_label);
         }
       }
     } else if let Some(mgr_wv) = app.get_webview("manager") {
-      platform::raise_desktop_webview_to_front(&mgr_wv);
+      if cached_raised != "manager" {
+        platform::raise_desktop_webview_to_front(&mgr_wv);
+        next_raised = "manager".to_string();
+      }
       #[cfg(target_os = "macos")]
       {
         if let Some(loading_label) =
@@ -8047,6 +8110,15 @@ impl SessionManager {
     }
     if let Ok(mut guard) = locked.desktop_layout_visible_labels.lock() {
       *guard = next_visible;
+    }
+    if let Ok(mut guard) = locked.desktop_layout_bounds.lock() {
+      *guard = next_bounds;
+    }
+    if let Ok(mut guard) = locked.desktop_layout_frozen_labels.lock() {
+      *guard = next_frozen;
+    }
+    if let Ok(mut guard) = locked.desktop_layout_raised_label.lock() {
+      *guard = next_raised;
     }
     if let Ok(mut guard) = locked.desktop_layout_signature.lock() {
       *guard = signature;
