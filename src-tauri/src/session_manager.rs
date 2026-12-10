@@ -5460,6 +5460,8 @@ struct InnerState {
   xiaodou_sms_pre_cookies: HashMap<String, Vec<platform::ImportedCookieSpec>>,
   notice: Option<String>,
   modal_active: bool,
+  #[cfg(desktop)]
+  desktop_layout_signature: std::sync::Mutex<String>,
   #[cfg_attr(not(desktop), allow(dead_code))]
   desktop_drawer_open: bool,
   #[cfg_attr(not(desktop), allow(dead_code))]
@@ -6093,6 +6095,8 @@ impl SessionManager {
         xiaodou_sms_pre_cookies: HashMap::new(),
         notice: loaded.startup_notice,
         modal_active: false,
+        #[cfg(desktop)]
+        desktop_layout_signature: std::sync::Mutex::new(String::new()),
         desktop_drawer_open: false,
         desktop_left_pane_width: LEFT_PANE_WIDTH,
         desktop_top_offset: DESKTOP_WEBVIEW_TOP_OFFSET,
@@ -7806,6 +7810,7 @@ impl SessionManager {
 
   #[cfg(desktop)]
   fn apply_desktop_layout_locked(app: &AppHandle, locked: &InnerState) {
+    let layout_started = std::time::Instant::now();
     let Some(main_win) = app.get_window("main") else {
       return;
     };
@@ -7886,6 +7891,50 @@ impl SessionManager {
     let group_work_offscreen_win = cfg!(windows)
       && right_phys > 1
       && wv_height_phys > 1;
+
+    let mut warm_labels = locked
+      .warm_pool
+      .values()
+      .map(|entry| entry.webview_label.clone())
+      .collect::<Vec<_>>();
+    warm_labels.sort();
+    let mut inflight_keys = locked
+      .in_flight_group_members
+      .keys()
+      .map(|key| format!("{:?}", key))
+      .collect::<Vec<_>>();
+    inflight_keys.sort();
+    let signature = format!(
+      "{}x{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}",
+      phys_size.width,
+      phys_size.height,
+      left_phys,
+      top_phys,
+      right_phys,
+      wv_height_phys,
+      locked.modal_active,
+      active_committed_label.as_deref().unwrap_or(""),
+      active_loading_label.as_deref().unwrap_or(""),
+      stage_loading_behind,
+      group_work_offscreen_win,
+      format!("{}#{}", warm_labels.join(","), inflight_keys.join(","))
+    );
+    let unchanged = locked
+      .desktop_layout_signature
+      .lock()
+      .map(|guard| guard.as_str() == signature)
+      .unwrap_or(false);
+    if unchanged {
+      crate::perf_log::log_event(
+        app,
+        "desktop_layout",
+        serde_json::json!({
+          "ms": layout_started.elapsed().as_millis(),
+          "skipped": true,
+        }),
+      );
+      return;
+    }
 
     if let Some(mgr_wv) = app.get_webview("manager") {
       let _ = mgr_wv.set_bounds(tauri::Rect {
@@ -7974,6 +8023,17 @@ impl SessionManager {
         }
       }
     }
+    if let Ok(mut guard) = locked.desktop_layout_signature.lock() {
+      *guard = signature;
+    }
+    crate::perf_log::log_event(
+      app,
+      "desktop_layout",
+      serde_json::json!({
+        "ms": layout_started.elapsed().as_millis(),
+        "skipped": false,
+      }),
+    );
   }
 
   #[cfg(desktop)]

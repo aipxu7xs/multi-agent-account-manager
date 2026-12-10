@@ -2572,13 +2572,7 @@ pub fn run() {
               let app_inner = app_for_resize.clone();
               let mgr_inner = Arc::clone(&mgr_for_resize);
               tauri::async_runtime::spawn(async move {
-                let started = std::time::Instant::now();
-                mgr_inner.recompute_desktop_bounds(&app_inner).await;
-                perf_log::log_event(
-                  &app_inner,
-                  "window_focused",
-                  json!({ "recompute_ms": started.elapsed().as_millis() }),
-                );
+                perf_log::log_event(&app_inner, "window_focused", json!({}));
                 mgr_inner.trigger_silent_sync(&app_inner, false).await;
                 mgr_inner.trigger_cloud_pull_on_resume(&app_inner, 60_000);
               });
