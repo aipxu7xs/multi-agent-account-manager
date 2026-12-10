@@ -2941,6 +2941,17 @@ pub fn focus_main_window(app: &tauri::AppHandle) {
         let _ = win.unminimize();
         let _ = win.show();
         let _ = win.set_focus();
+        #[cfg(windows)]
+        if let Ok(hwnd) = win.hwnd() {
+          use windows::Win32::UI::WindowsAndMessaging::{
+            BringWindowToTop, SetForegroundWindow, ShowWindow, SW_RESTORE,
+          };
+          unsafe {
+            let _ = ShowWindow(hwnd, SW_RESTORE);
+            let _ = BringWindowToTop(hwnd);
+            let _ = SetForegroundWindow(hwnd);
+          }
+        }
       }
     });
   }

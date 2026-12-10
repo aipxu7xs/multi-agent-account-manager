@@ -52,7 +52,7 @@ const DESKTOP_WEBVIEW_TOP_OFFSET: f64 = 52.0;
 #[cfg(desktop)]
 const DESKTOP_RIGHT_DRAWER_WIDTH: f64 = 258.0;
 #[cfg(desktop)]
-const GROUP_MAX_CONCURRENT_WORKERS: usize = 4;
+const GROUP_MAX_CONCURRENT_WORKERS: usize = 3;
 #[cfg(desktop)]
 const MAX_CONCURRENT_PREWARMS: usize = 3;
 
@@ -5999,8 +5999,8 @@ impl SessionManager {
     let store_path = app_data_dir.join("accounts.json");
     let mut loaded = load_or_migrate_store(&store_path);
     #[cfg(windows)]
-    if loaded.store.settings.max_warm_desktop_views > 8 {
-      loaded.store.settings.max_warm_desktop_views = 8;
+    if loaded.store.settings.max_warm_desktop_views > 6 {
+      loaded.store.settings.max_warm_desktop_views = 6;
     }
     crate::providers::sync_custom_providers(&loaded.store.custom_providers);
     let initial_minimize = loaded.store.settings.minimize_to_tray;
@@ -7909,9 +7909,10 @@ impl SessionManager {
       && active_committed_label.is_none()
       && right_phys > 1
       && wv_height_phys > 1;
-    let group_work_offscreen_win = cfg!(windows)
-      && right_phys > 1
-      && wv_height_phys > 1;
+    // Windows: keep at most one visible account WebView. Group members run hidden
+    // instead of being parked offscreen, which was causing memory pressure and
+    // extra set_bounds/show calls.
+    let group_work_offscreen_win = false;
 
     let mut warm_labels = locked
       .warm_pool
@@ -7982,16 +7983,11 @@ impl SessionManager {
     let mut next_frozen = cached_frozen.clone();
     let mut next_raised = cached_raised.clone();
 
-    if let Some(mgr_wv) = app.get_webview("manager") {
-      let mgr_rect = (0, 0, phys_size.width, phys_size.height);
-      if cached_bounds.get("manager") != Some(&mgr_rect) {
-        let _ = mgr_wv.set_bounds(tauri::Rect {
-          position: tauri::PhysicalPosition::new(0, 0).into(),
-          size: tauri::PhysicalSize::new(phys_size.width, phys_size.height).into(),
-        });
-      }
-      next_bounds.insert("manager".to_string(), mgr_rect);
-    }
+    // manager WebView uses auto_resize; avoid a blocking set_bounds on startup.
+    next_bounds.insert(
+      "manager".to_string(),
+      (0, 0, phys_size.width, phys_size.height),
+    );
     for entry in locked.warm_pool.values() {
       let keep_visible = Some(&entry.webview_label) == active_committed_label.as_ref()
         || (stage_loading_behind && Some(&entry.webview_label) == active_loading_label.as_ref());

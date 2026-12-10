@@ -2583,6 +2583,7 @@ pub fn run() {
         let manager_builder =
           tauri::webview::WebviewBuilder::new("manager", tauri::WebviewUrl::App("index.html".into()))
             .disable_drag_drop_handler()
+            .auto_resize()
             .on_navigation(|url| {
               url.scheme() == "tauri"
                 || url.domain() == Some("tauri.localhost")
