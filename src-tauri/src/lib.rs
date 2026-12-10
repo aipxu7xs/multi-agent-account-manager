@@ -54,6 +54,11 @@ fn write_perf_logs(app: AppHandle, lines: Vec<String>) -> Result<(), String> {
   Ok(())
 }
 
+#[tauri::command]
+fn bring_main_window_to_front(app: AppHandle) {
+  platform::focus_main_window(&app);
+}
+
 #[cfg(desktop)]
 struct TrayItems {
   toggle: tauri::menu::MenuItem<tauri::Wry>,
@@ -2655,6 +2660,7 @@ pub fn run() {
     })
     .invoke_handler(tauri::generate_handler![
       write_perf_logs,
+      bring_main_window_to_front,
       get_manager_state,
       select_provider,
       add_account,

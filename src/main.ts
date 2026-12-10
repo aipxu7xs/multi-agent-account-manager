@@ -18347,6 +18347,18 @@ function scheduleManagerRenderNow(): void {
 
 async function bootstrap(): Promise<void> {
   perfLog("bootstrap");
+  let lastFrontRequestAt = 0;
+  document.addEventListener(
+    "pointerdown",
+    () => {
+      if (document.hasFocus()) return;
+      const now = Date.now();
+      if (now - lastFrontRequestAt < 800) return;
+      lastFrontRequestAt = now;
+      void invoke("bring_main_window_to_front").catch(() => {});
+    },
+    true
+  );
   await listen<ManagerSnapshot>("manager-state-changed", (event) => {
     const next = event.payload;
     const structuralChange =

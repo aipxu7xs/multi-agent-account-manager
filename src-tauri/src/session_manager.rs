@@ -5462,6 +5462,8 @@ struct InnerState {
   modal_active: bool,
   #[cfg(desktop)]
   desktop_layout_signature: std::sync::Mutex<String>,
+  #[cfg(desktop)]
+  desktop_layout_visible_labels: std::sync::Mutex<HashSet<String>>,
   #[cfg_attr(not(desktop), allow(dead_code))]
   desktop_drawer_open: bool,
   #[cfg_attr(not(desktop), allow(dead_code))]
@@ -6097,6 +6099,8 @@ impl SessionManager {
         modal_active: false,
         #[cfg(desktop)]
         desktop_layout_signature: std::sync::Mutex::new(String::new()),
+        #[cfg(desktop)]
+        desktop_layout_visible_labels: std::sync::Mutex::new(HashSet::new()),
         desktop_drawer_open: false,
         desktop_left_pane_width: LEFT_PANE_WIDTH,
         desktop_top_offset: DESKTOP_WEBVIEW_TOP_OFFSET,
@@ -7778,6 +7782,7 @@ impl SessionManager {
       });
     }
 
+    #[cfg(not(windows))]
     if frozen {
       let _ = webview.eval(
         r#"(() => {
@@ -7943,6 +7948,12 @@ impl SessionManager {
       });
     }
 
+    let cached_visible = locked
+      .desktop_layout_visible_labels
+      .lock()
+      .map(|guard| guard.clone())
+      .unwrap_or_default();
+    let mut next_visible = HashSet::new();
     for entry in locked.warm_pool.values() {
       let keep_visible = Some(&entry.webview_label) == active_committed_label.as_ref()
         || (stage_loading_behind && Some(&entry.webview_label) == active_loading_label.as_ref());
@@ -7957,7 +7968,10 @@ impl SessionManager {
             position: tauri::PhysicalPosition::new(left_phys as i32, top_phys as i32).into(),
             size: tauri::PhysicalSize::new(right_phys, wv_height_phys).into(),
           });
-          let _ = wv.show();
+          if !cached_visible.contains(&entry.webview_label) {
+            let _ = wv.show();
+          }
+          next_visible.insert(entry.webview_label.clone());
         }
       } else if keep_group_offscreen_win {
         if let Some(wv) = app.get_webview(&entry.webview_label) {
@@ -7968,9 +7982,12 @@ impl SessionManager {
             position: tauri::PhysicalPosition::new(offscreen_x, top_phys as i32).into(),
             size: tauri::PhysicalSize::new(park_w, park_h).into(),
           });
-          let _ = wv.show();
+          if !cached_visible.contains(&entry.webview_label) {
+            let _ = wv.show();
+          }
+          next_visible.insert(entry.webview_label.clone());
         }
-      } else if !keep_visible {
+      } else if !keep_visible && cached_visible.contains(&entry.webview_label) {
         if let Some(wv) = app.get_webview(&entry.webview_label) {
           let _ = wv.hide();
         }
@@ -7987,7 +8004,9 @@ impl SessionManager {
     if let Some(active_label) = active_committed_label {
       if let Some(acc_wv) = app.get_webview(&active_label) {
         if locked.modal_active || right_phys <= 1 || wv_height_phys <= 1 {
-          let _ = acc_wv.hide();
+          if cached_visible.contains(&active_label) {
+            let _ = acc_wv.hide();
+          }
           Self::set_right_webview_input_frozen(&acc_wv, locked.modal_active);
           if locked.modal_active {
             if let Some(mgr_wv) = app.get_webview("manager") {
@@ -8000,9 +8019,12 @@ impl SessionManager {
             position: tauri::PhysicalPosition::new(left_phys as i32, top_phys as i32).into(),
             size: tauri::PhysicalSize::new(right_phys, wv_height_phys).into(),
           });
-          let _ = acc_wv.show();
+          if !cached_visible.contains(&active_label) {
+            let _ = acc_wv.show();
+          }
           platform::raise_desktop_webview_to_front(&acc_wv);
           Self::set_right_webview_input_frozen(&acc_wv, false);
+          next_visible.insert(active_label);
         }
       }
     } else if let Some(mgr_wv) = app.get_webview("manager") {
@@ -8022,6 +8044,9 @@ impl SessionManager {
           }
         }
       }
+    }
+    if let Ok(mut guard) = locked.desktop_layout_visible_labels.lock() {
+      *guard = next_visible;
     }
     if let Ok(mut guard) = locked.desktop_layout_signature.lock() {
       *guard = signature;
