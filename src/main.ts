@@ -1546,6 +1546,7 @@ let modal: ModalMode = { kind: "none" };
 let modalReturnStack: ModalMode[] = [];
 let optimisticSwitching: AccountKey | null = null;
 let busy = false;
+let navSwitching = false;
 let modalOpenInFlight = false;
 let lastModalOpenAt = 0;
 let viewMode: "provider" | "groups" = "provider";
@@ -5099,6 +5100,7 @@ async function callCommand(
   const isGroupSendCmd = cmd === "send_group_message";
   if (isNavCmd) {
     busy = true;
+    navSwitching = true;
     const myGen = ++navSwitchGen;
     saveScrollPosition();
     if (optimisticTarget) {
@@ -5128,6 +5130,11 @@ async function callCommand(
         ok: commandOk,
       });
       busy = false;
+      // Keep swallowing clicks briefly after the frozen UI wakes up, otherwise
+      // queued OS clicks all fire at once and jump between views.
+      window.setTimeout(() => {
+        navSwitching = false;
+      }, 900);
       if (myGen === navSwitchGen) {
         optimisticSwitching = null;
         scheduleManagerRenderNow();
@@ -16194,7 +16201,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
       hoverPrewarmTimer = window.setTimeout(() => {
         hoverPrewarmTimer = null;
         void invoke("prewarm_account", { providerId: targetPid, uuid }).catch(() => {});
-      }, 260);
+      }, 80);
     });
 
     row.addEventListener("mouseleave", clearHoverPrewarmTimer);
@@ -18363,6 +18370,23 @@ function scheduleManagerRenderNow(): void {
 
 async function bootstrap(): Promise<void> {
   perfLog("bootstrap");
+  document.addEventListener(
+    "click",
+    (ev) => {
+      if (!navSwitching && !busy) return;
+      const target = ev.target as HTMLElement | null;
+      if (
+        target?.closest(
+          "button, a, [role='button'], [data-desktop-tab], [data-switch-uuid], [data-settings-tab]"
+        )
+      ) {
+        ev.preventDefault();
+        ev.stopImmediatePropagation();
+        perfLog("click-suppressed");
+      }
+    },
+    true
+  );
   let lastFrontRequestAt = 0;
   document.addEventListener(
     "pointerdown",

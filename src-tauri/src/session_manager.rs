@@ -5999,8 +5999,8 @@ impl SessionManager {
     let store_path = app_data_dir.join("accounts.json");
     let mut loaded = load_or_migrate_store(&store_path);
     #[cfg(windows)]
-    if loaded.store.settings.max_warm_desktop_views > 6 {
-      loaded.store.settings.max_warm_desktop_views = 6;
+    if loaded.store.settings.max_warm_desktop_views > 8 {
+      loaded.store.settings.max_warm_desktop_views = 8;
     }
     crate::providers::sync_custom_providers(&loaded.store.custom_providers);
     let initial_minimize = loaded.store.settings.minimize_to_tray;
