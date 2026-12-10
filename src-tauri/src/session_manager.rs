@@ -7766,6 +7766,7 @@ impl SessionManager {
               let _ = popup_win.close();
             }
           }
+          #[cfg(not(windows))]
           if let Some(wv) = app.get_webview(&entry.webview_label) {
             let _ = wv.hide();
           }
@@ -8030,6 +8031,13 @@ impl SessionManager {
           next_visible.insert(entry.webview_label.clone());
         }
       } else if !keep_visible && cached_visible.contains(&entry.webview_label) {
+        #[cfg(windows)]
+        {
+          // Keep the previous account page alive behind manager. Switching back
+          // becomes a z-order change instead of a slow hide/show cycle.
+          next_visible.insert(entry.webview_label.clone());
+        }
+        #[cfg(not(windows))]
         if let Some(wv) = app.get_webview(&entry.webview_label) {
           let _ = wv.hide();
         }
@@ -8047,20 +8055,38 @@ impl SessionManager {
     if let Some(active_label) = active_committed_label {
       if let Some(acc_wv) = app.get_webview(&active_label) {
         if locked.modal_active || right_phys <= 1 || wv_height_phys <= 1 {
-          if cached_visible.contains(&active_label) {
-            let _ = acc_wv.hide();
-          }
-          if cached_frozen.contains(&active_label) != locked.modal_active {
-            Self::set_right_webview_input_frozen(&acc_wv, locked.modal_active);
+          #[cfg(windows)]
+          {
             if locked.modal_active {
-              next_frozen.insert(active_label.clone());
+              next_visible.insert(active_label.clone());
+              if let Some(mgr_wv) = app.get_webview("manager") {
+                if cached_raised != "manager" {
+                  platform::raise_desktop_webview_to_front(&mgr_wv);
+                  next_raised = "manager".to_string();
+                }
+                let _ = mgr_wv.set_focus();
+              }
             } else {
-              next_frozen.remove(&active_label);
+              let _ = acc_wv.hide();
             }
           }
-          if locked.modal_active {
-            if let Some(mgr_wv) = app.get_webview("manager") {
-              let _ = mgr_wv.set_focus();
+          #[cfg(not(windows))]
+          {
+            if cached_visible.contains(&active_label) {
+              let _ = acc_wv.hide();
+            }
+            if cached_frozen.contains(&active_label) != locked.modal_active {
+              Self::set_right_webview_input_frozen(&acc_wv, locked.modal_active);
+              if locked.modal_active {
+                next_frozen.insert(active_label.clone());
+              } else {
+                next_frozen.remove(&active_label);
+              }
+            }
+            if locked.modal_active {
+              if let Some(mgr_wv) = app.get_webview("manager") {
+                let _ = mgr_wv.set_focus();
+              }
             }
           }
         } else {
