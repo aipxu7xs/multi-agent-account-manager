@@ -8079,10 +8079,11 @@ impl SessionManager {
             platform::raise_desktop_webview_to_front(&acc_wv);
             next_raised = active_label.clone();
           }
-          if cached_frozen.contains(&active_label) {
-            Self::set_right_webview_input_frozen(&acc_wv, false);
-            next_frozen.remove(&active_label);
-          }
+          // Always re-enable input when the account page is visible. Relying on
+          // the frozen-label cache left pages visible but unclickable after
+          // some modal/switch sequences.
+          Self::set_right_webview_input_frozen(&acc_wv, false);
+          next_frozen.remove(&active_label);
           next_visible.insert(active_label);
         }
       }
