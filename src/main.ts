@@ -2019,6 +2019,10 @@ const groupDrafts: Record<string, string> = {};
 const groupAttachedFiles: Record<string, DirectDraftAttachment[]> = {};
 const groupTargets: Record<string, AccountKey[]> = {};
 const groupAutoChannels: Record<string, string[]> = {};
+const GROUP_MESSAGE_RENDER_LIMIT = 120;
+const groupRenderLimits = new Map<string, number>();
+const SUB_NODE_RENDER_LIMIT = 80;
+let subNodeRenderLimit = SUB_NODE_RENDER_LIMIT;
 let newTopicConfirmGroupId: string | null = null;
 type ChatScrollState = {
   scrollTop: number;
@@ -5082,7 +5086,7 @@ async function callCommand(
     } finally {
       if (myGen === navSwitchGen) {
         optimisticSwitching = null;
-        render();
+        scheduleManagerRenderNow();
         restoreScrollPosition();
       }
     }
@@ -5099,7 +5103,7 @@ async function callCommand(
       }
       return false;
     } finally {
-      render();
+      scheduleManagerRenderNow();
       restoreScrollPosition();
     }
   }
@@ -5139,7 +5143,7 @@ async function callCommand(
   } finally {
     optimisticSwitching = null;
     busy = false;
-    render();
+    scheduleManagerRenderNow();
     restoreScrollPosition();
   }
 }
@@ -6818,7 +6822,14 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
       .filter(Boolean);
     const matchesSubFilter = (name: string) =>
       filterTerms.length === 0 || filterTerms.some((term) => name.toLowerCase().includes(term));
-    const visibleSubNodes = ppModal.subNodes.filter((n) => matchesSubFilter(n.name));
+    const allMatchedSubNodes = ppModal.subNodes.filter((n) => matchesSubFilter(n.name));
+    const hiddenSubNodeCount = Math.max(0, allMatchedSubNodes.length - subNodeRenderLimit);
+    const visibleSubNodes = hiddenSubNodeCount > 0
+      ? allMatchedSubNodes.slice(0, subNodeRenderLimit)
+      : allMatchedSubNodes;
+    const subMoreHtml = hiddenSubNodeCount > 0
+      ? `<div class="pool-sub-more-wrap"><button class="mini-link-btn" data-sub-show-more="1" type="button">${tHtml("显示更多节点（还有 {0} 条）", hiddenSubNodeCount)}</button></div>`
+      : "";
     const enabledSubCount = ppModal.subNodes.filter((n) => n.enabled).length;
     const hasSubLatencies = Object.keys(ppModal.subTestMap ?? {}).length > 0;
     const renderSubLatency = (n: SubscriptionNode) => {
@@ -6972,6 +6983,7 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
                               ${hasSubLatencies ? `<button id="pool-sub-keep-ok-btn" class="mini-link-btn" type="button" ${busyPool ? "disabled" : ""}>${tHtml("仅留可用")}</button><button id="pool-sub-sort-btn" class="mini-link-btn" type="button" ${busyPool ? "disabled" : ""}>${tHtml("按延迟")}</button>` : ""}
                             </div>
                             <div class="pool-sub-list">
+                              ${subMoreHtml}
                               ${
                                 visibleSubNodes.length === 0
                                   ? `<div class="modal-hint">${tHtml("无匹配「{0}」的节点", escapeHtml(ppModal.subFilterDraft))}</div>`
@@ -10110,8 +10122,14 @@ function renderMarkdownBlocks(segment: string, memberAliases: string[]): string 
   return out.join("");
 }
 
+const MARKDOWN_CACHE_LIMIT = 600;
+const markdownRenderCache = new Map<string, string>();
+
 function renderMessageTextWithMentions(content: string, memberAliases: string[]): string {
   const normalized = content.replace(/\r\n/g, "\n");
+  const cacheKey = `${normalized}\u0002${memberAliases.join("\u0001")}`;
+  const cached = markdownRenderCache.get(cacheKey);
+  if (cached !== undefined) return cached;
   const fenceRegex = /```([a-zA-Z0-9_.+-]*)[ \t]*\n([\s\S]*?)```/g;
   let out = "";
   let cursor = 0;
@@ -10138,7 +10156,13 @@ function renderMessageTextWithMentions(content: string, memberAliases: string[])
   } else if (tail) {
     out += renderMarkdownBlocks(tail, memberAliases);
   }
-  return out || renderPlainTextWithMentions(content, memberAliases);
+  const rendered = out || renderPlainTextWithMentions(content, memberAliases);
+  if (markdownRenderCache.size >= MARKDOWN_CACHE_LIMIT) {
+    const oldest = markdownRenderCache.keys().next().value;
+    if (oldest !== undefined) markdownRenderCache.delete(oldest);
+  }
+  markdownRenderCache.set(cacheKey, rendered);
+  return rendered;
 }
 
 function formatReviewStageChain(labels: string[]): string {
@@ -10374,13 +10398,21 @@ function renderGroupRightStage(state: ManagerSnapshot): string {
   const canPinRound = Boolean(getLatestRoundCompletedReplies(state, activeGroup));
 
   const groupQ = groupSearchQuery.trim().toLowerCase();
-  const visibleGroupMessages = groupQ
+  const allVisibleGroupMessages = groupQ
     ? activeGroup.messages.filter(
         (m) =>
           m.content.toLowerCase().includes(groupQ) ||
           (m.senderName ?? "").toLowerCase().includes(groupQ)
       )
     : activeGroup.messages;
+  const groupRenderLimit = groupRenderLimits.get(activeGroup.id) ?? GROUP_MESSAGE_RENDER_LIMIT;
+  const hiddenGroupMessageCount = Math.max(0, allVisibleGroupMessages.length - groupRenderLimit);
+  const visibleGroupMessages = hiddenGroupMessageCount > 0
+    ? allVisibleGroupMessages.slice(-groupRenderLimit)
+    : allVisibleGroupMessages;
+  const groupMoreHtml = hiddenGroupMessageCount > 0
+    ? `<div class="group-load-more-wrap"><button class="mini-link-btn" data-group-show-more="${escapeHtml(activeGroup.id)}" type="button">${tHtml("显示更早消息（还有 {0} 条）", hiddenGroupMessageCount)}</button></div>`
+    : "";
 
   let prevGroupMsgMs: number | null = null;
   const msgsHtml =
@@ -10398,7 +10430,7 @@ function renderGroupRightStage(state: ManagerSnapshot): string {
             <div class="group-empty-desc">${tHtml("关键词「{0}」无命中结果。", escapeHtml(groupSearchQuery))}</div>
           </div>
         `
-        : visibleGroupMessages
+        : `${groupMoreHtml}${visibleGroupMessages
             .map((msg: GroupChatMessage) => {
             const showTimeDivider = shouldShowChatTimeDivider(prevGroupMsgMs, msg.createdAtMs);
             prevGroupMsgMs = msg.createdAtMs;
@@ -10604,7 +10636,7 @@ function renderGroupRightStage(state: ManagerSnapshot): string {
               </div>
             `;
           })
-          .join("");
+          .join("")}`;
 
   const isMobile = isMobilePlatform(state.platform);
   const selectedTargetLabel =
@@ -12125,6 +12157,18 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
   document.querySelector("#group-clear-msgs-btn")?.addEventListener("click", async () => {
     if (!state.activeGroupId) return;
     await callCommand("clear_group_messages", { groupId: state.activeGroupId });
+  });
+
+  document.addEventListener("click", (ev) => {
+    const btn = (ev.target as HTMLElement | null)?.closest("[data-group-show-more]") as HTMLElement | null;
+    if (!btn) return;
+    const gid = btn.dataset.groupShowMore;
+    if (!gid) return;
+    groupRenderLimits.set(
+      gid,
+      (groupRenderLimits.get(gid) ?? GROUP_MESSAGE_RENDER_LIMIT) + GROUP_MESSAGE_RENDER_LIMIT
+    );
+    rerenderPreservingScroll();
   });
 
   document.querySelector("#group-search-toggle-btn")?.addEventListener("click", () => {
@@ -14280,6 +14324,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
   };
 
   const openProxyPoolModal = async () => {
+    subNodeRenderLimit = SUB_NODE_RENDER_LIMIT;
     const pools = state.proxyPools ?? [];
     const firstPool: ProxyPool | undefined = pools[0];
     const selectedAccounts = firstPool
@@ -14312,6 +14357,13 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
 
   document.querySelector("#proxy-pool-btn")?.addEventListener("click", openProxyPoolModal);
   document.querySelector("#settings-open-proxy-pool-btn")?.addEventListener("click", openProxyPoolModal);
+
+  document.addEventListener("click", (ev) => {
+    const btn = (ev.target as HTMLElement | null)?.closest("[data-sub-show-more]") as HTMLElement | null;
+    if (!btn) return;
+    subNodeRenderLimit += SUB_NODE_RENDER_LIMIT;
+    rerenderPreservingScroll();
+  });
 
   if (modal.kind === "proxy-pool") {
     document.querySelector<HTMLInputElement>("#relay-enabled-checkbox")?.addEventListener("change", (ev) => {
@@ -18237,6 +18289,13 @@ function flushManagerStateRender(): void {
   if (!next) return;
   lastManagerRenderAt = performance.now();
   applyManagerStateEvent(next);
+}
+
+function scheduleManagerRenderNow(): void {
+  if (!snapshot) return;
+  pendingManagerSnapshot = snapshot;
+  if (managerRenderTimer !== null) window.clearTimeout(managerRenderTimer);
+  managerRenderTimer = window.setTimeout(flushManagerStateRender, 0);
 }
 
 async function bootstrap(): Promise<void> {
