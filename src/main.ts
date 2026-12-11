@@ -5808,10 +5808,10 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
       { label: t("仅手动"), val: 0 },
     ];
     const maxWarmPresets = [
-      { label: t("4 省内存"), val: 4 },
-      { label: t("10 均衡"), val: 10 },
-      { label: t("16 高保活"), val: 16 },
-      { label: t("24 极限"), val: 24 },
+      { label: t("2 最省内存"), val: 2 },
+      { label: t("3 均衡"), val: 3 },
+      { label: t("5 高保活"), val: 5 },
+      { label: t("8 极限"), val: 8 },
     ];
     const idleReclaimPresets = [
       { label: t("不回收"), val: 0 },
@@ -5928,7 +5928,7 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
         <div class="setting-field-head">
           <label class="modal-desc" for="modal-max-warm-input">${tHtml("后台保活窗口上限")}</label>
         </div>
-        <input id="modal-max-warm-input" class="modal-input" type="number" min="2" max="24" step="1" value="${escapeHtml(String(modal.maxWarmDesktopViews))}" ${saving ? "disabled" : ""} />
+        <input id="modal-max-warm-input" class="modal-input" type="number" min="2" max="8" step="1" value="${escapeHtml(String(modal.maxWarmDesktopViews))}" ${saving ? "disabled" : ""} />
         <div class="preset-chips">
           ${maxWarmPresets
             .map(
@@ -5937,7 +5937,7 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
             )
             .join("")}
         </div>
-        <div class="modal-hint">${tHtml("同时保留在后台的网页实例数（2–24）。常用账号多可调大至 16–24；调大将增加内存占用。")}</div>
+        <div class="modal-hint">${tHtml("同时保留在后台的网页实例数（2–8）。每多保活一个窗口约多占 500–700 MB 内存，建议不要超过 3。")}</div>
       </div>
       <div class="setting-field">
         <div class="setting-field-head">
@@ -13055,8 +13055,8 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
       globalShortcut: state.settings.globalShortcut,
       autoApprove: Boolean(state.settings.autoApprove),
       isolateSameProxyKeepAlive: Boolean(state.settings.isolateSameProxyKeepAlive),
-      maxWarmDesktopViews: Math.max(2, Math.min(24, state.settings.maxWarmDesktopViews ?? 10)),
-      idleReclaimMins: Math.max(0, Math.min(180, state.settings.idleReclaimMins ?? 30)),
+      maxWarmDesktopViews: Math.max(2, Math.min(8, state.settings.maxWarmDesktopViews ?? 3)),
+      idleReclaimMins: Math.max(0, Math.min(180, state.settings.idleReclaimMins ?? 10)),
       silentSyncIntervalMins: state.settings.silentSyncIntervalMins ?? 15,
       enableProtocolTransport: state.settings.enableProtocolTransport ?? true,
       uiZoomPercent: clampUiZoomPercent(state.settings.uiZoomPercent),
@@ -16545,8 +16545,8 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
     if (modal.kind === "settings") {
       const parsed = Number.parseInt((ev.currentTarget as HTMLInputElement).value, 10);
       modal.maxWarmDesktopViews = Number.isFinite(parsed)
-        ? Math.min(24, Math.max(2, parsed))
-        : 10;
+        ? Math.min(8, Math.max(2, parsed))
+        : 3;
     }
   });
 
@@ -16555,8 +16555,8 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
       if (modal.kind !== "settings" || modal.saving) return;
       const parsed = Number.parseInt(btn.dataset.maxWarmPreset ?? "10", 10);
       modal.maxWarmDesktopViews = Number.isFinite(parsed)
-        ? Math.min(24, Math.max(2, parsed))
-        : 10;
+        ? Math.min(8, Math.max(2, parsed))
+        : 3;
       const input = document.querySelector<HTMLInputElement>("#modal-max-warm-input");
       if (input) input.value = String(modal.maxWarmDesktopViews);
     });

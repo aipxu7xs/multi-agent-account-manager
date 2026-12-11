@@ -323,7 +323,7 @@ const BACKGROUND_RAF_INIT_JS: &str = r#"(() => {
       const tid = setTimeout(() => {
         timers.delete(id);
         cb(performance.now());
-      }, 32);
+      }, 250);
       timers.set(id, tid);
       return id;
     };
