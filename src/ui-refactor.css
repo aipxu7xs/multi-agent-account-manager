@@ -1,0 +1,488 @@
+/* ============================================================
+   叠号 · UI REFRESH LAYER (v2 "Clear Glass")
+   —— 纯 CSS 覆盖层，追加在 styles.css 之后，按同优先级后置生效。
+   不改动任何 DOM 结构、事件绑定、数据流与后端逻辑；
+   全部选择器复用 render() 产出的既有 class。
+   ============================================================ */
+
+/* ---------- 1. 设计令牌刷新（浅色） ---------- */
+:root {
+  --rail-bg: #f4f6f9;
+  --rail-hover: #e8ecf3;
+  --rail-active: #e3eeff;
+  --list-bg: #ffffff;
+  --stage-bg: #f6f7fa;
+  --card-hover: #f5f8fc;
+  --card-active: #eff6ff;
+  --card-active-border: #c7dfff;
+  --border: #e8ecf1;
+  --border-strong: #d3dbe6;
+  --text-main: #16202c;
+  --text-sub: #5b6b7c;
+  --text-muted: #93a1b1;
+  --primary: #3b6ff2;
+  --primary-hover: #2f5cd9;
+  --primary-soft: rgba(59, 111, 242, 0.13);
+  --online: #10b981;
+  --danger: #ef4444;
+  --danger-hover: #dc2626;
+  --danger-soft: #fef2f2;
+
+  /* 新增刻度 */
+  --r-sm: 8px;
+  --r-md: 10px;
+  --r-lg: 14px;
+  --r-xl: 18px;
+  --sh-1: 0 1px 2px rgba(20, 33, 61, 0.05);
+  --sh-2: 0 2px 6px rgba(20, 33, 61, 0.06), 0 1px 2px rgba(20, 33, 61, 0.04);
+  --sh-3: 0 12px 32px rgba(20, 33, 61, 0.14), 0 2px 8px rgba(20, 33, 61, 0.06);
+  --ease: cubic-bezier(0.22, 1, 0.36, 1);
+  --dur: 0.16s;
+}
+
+:root[data-theme="dark"] {
+  --border: #2b2f35;
+  --border-strong: #3a4049;
+  --text-main: #e9edf2;
+  --text-sub: #98a4b0;
+  --text-muted: #6c7684;
+  --primary: #5b8bff;
+  --primary-hover: #6f9bff;
+  --primary-soft: rgba(91, 139, 255, 0.16);
+  --sh-1: 0 1px 2px rgba(0, 0, 0, 0.4);
+  --sh-2: 0 2px 8px rgba(0, 0, 0, 0.45);
+  --sh-3: 0 16px 40px rgba(0, 0, 0, 0.55);
+}
+
+/* ---------- 2. 桌面壳层与栏（浅色 wx 令牌刷新） ---------- */
+/* 品牌绿保留为 wx 主题色（全站有 30+ 处硬编码绿色组件），蓝色仅用于既有 primary 按钮体系 */
+.desktop-shell.wx-desktop {
+  --wx-rail-bg: #f4f6f9;
+  --wx-rail-icon: #5d6a78;
+  --wx-rail-hover: rgba(20, 32, 61, 0.06);
+  --wx-rail-hover-text: #16202c;
+  --wx-rail-active: #07c160;
+  --wx-rail-divider: #e4e9ef;
+  --wx-list-bg: #fbfcfe;
+  --wx-list-hover: #eef2f7;
+  --wx-list-active: #e6ebf3;
+  --wx-stage-bg: #f3f5f9;
+  --wx-header-bg: rgba(248, 250, 252, 0.86);
+  --wx-drawer-bg: #f7f9fb;
+  --wx-composer-bg: #f5f7fa;
+  --wx-card-bg: #ffffff;
+  --wx-input-bg: #eceff4;
+  --wx-border: #e4e9ef;
+  --wx-text: #16202c;
+  --wx-text-sub: #5b6b7c;
+  --wx-text-muted: #93a1b1;
+  --wx-accent: #07c160;
+  --wx-accent-hover: #06ad56;
+}
+
+/* 暗色 wx 令牌：更深的层次与更干净的边界 */
+:root[data-theme="dark"] .desktop-shell.wx-desktop {
+  --wx-rail-bg: #14161a;
+  --wx-rail-icon: #8b95a3;
+  --wx-rail-hover: rgba(255, 255, 255, 0.07);
+  --wx-rail-hover-text: #f0f3f6;
+  --wx-rail-active: #09d169;
+  --wx-rail-divider: rgba(255, 255, 255, 0.07);
+  --wx-list-bg: #17191d;
+  --wx-list-hover: #212429;
+  --wx-list-active: #2a2e34;
+  --wx-stage-bg: #101114;
+  --wx-header-bg: rgba(23, 25, 29, 0.86);
+  --wx-drawer-bg: #191b1f;
+  --wx-composer-bg: #16181c;
+  --wx-card-bg: #212327;
+  --wx-input-bg: #26292e;
+  --wx-border: #272a30;
+  --wx-text: #e9edf2;
+  --wx-text-sub: #98a4b0;
+  --wx-text-muted: #6c7684;
+  --wx-accent: #09d169;
+  --wx-accent-hover: #0be27a;
+}
+
+/* ---------- 3. 导航栏（Rail） ---------- */
+.wx-rail {
+  border-right: 1px solid var(--wx-rail-divider);
+}
+
+.wx-rail-brand {
+  border-radius: 12px;
+  box-shadow: inset 0 0 0 1px rgba(20, 32, 61, 0.06);
+}
+
+:root[data-theme="dark"] .wx-rail-brand {
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.08);
+}
+
+.wx-rail-btn,
+.wx-rail-util-btn {
+  border-radius: var(--r-md);
+  transition: background var(--dur) var(--ease), color var(--dur) var(--ease),
+    transform var(--dur) var(--ease);
+}
+
+.wx-rail-btn:hover,
+.wx-rail-util-btn:hover {
+  background: var(--wx-rail-hover);
+}
+
+.wx-rail-btn:active,
+.wx-rail-util-btn:active {
+  transform: scale(0.96);
+}
+
+/* 激活态：左侧指示条 + 主题色填充 */
+.wx-rail-btn.active {
+  color: var(--wx-rail-active);
+  background: var(--wx-rail-hover);
+}
+
+.wx-rail-btn.active::before {
+  content: "";
+  position: absolute;
+  left: -6px;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 3px;
+  height: 18px;
+  border-radius: 999px;
+  background: var(--wx-rail-active);
+}
+
+.wx-rail-btn.active .wx-rail-icon {
+  filter: drop-shadow(0 1px 4px rgba(7, 193, 96, 0.3));
+}
+
+.wx-rail-btn:focus-visible,
+.wx-rail-util-btn:focus-visible,
+.btn:focus-visible,
+.wx-hdr-btn:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
+}
+
+.wx-rail-footer {
+  border-top: 1px solid var(--wx-rail-divider);
+}
+
+/* ---------- 4. 中栏：搜索、加号、筛选 ---------- */
+.wx-search-bar {
+  background: transparent;
+  border-bottom: 1px solid var(--wx-border);
+}
+
+.wx-search-box {
+  height: 32px;
+  border-radius: var(--r-md);
+  background: var(--wx-input-bg);
+  transition: box-shadow var(--dur) var(--ease), background var(--dur) var(--ease);
+}
+
+.wx-search-box:focus-within {
+  background: var(--wx-card-bg);
+  box-shadow: 0 0 0 3px rgba(7, 193, 96, 0.15), inset 0 0 0 1px var(--wx-accent);
+}
+
+.wx-plus-btn {
+  border-radius: var(--r-md);
+  background: var(--wx-accent);
+  color: #ffffff;
+  box-shadow: 0 2px 6px rgba(7, 193, 96, 0.28);
+  transition: background var(--dur) var(--ease), transform var(--dur) var(--ease),
+    box-shadow var(--dur) var(--ease);
+}
+
+.wx-plus-btn:hover {
+  background: var(--wx-accent-hover);
+  box-shadow: 0 4px 10px rgba(7, 193, 96, 0.32);
+}
+
+.wx-plus-btn:active {
+  transform: scale(0.94);
+}
+
+.wx-chat-filter-pill {
+  border-radius: 999px;
+  transition: background var(--dur) var(--ease), color var(--dur) var(--ease),
+    box-shadow var(--dur) var(--ease);
+}
+
+.wx-chat-filter-pill.active {
+  box-shadow: inset 0 0 0 1px rgba(20, 32, 61, 0.05);
+}
+
+/* ---------- 5. 账号/会话列表 ---------- */
+.wx-middle-col {
+  border-right: 1px solid var(--wx-border);
+}
+
+.wx-chat-row,
+.wx-contact-row {
+  transition: background var(--dur) var(--ease);
+}
+
+.wx-chat-avatar,
+.wx-contact-avatar {
+  border-radius: 12px;
+  box-shadow: inset 0 0 0 1px rgba(20, 32, 61, 0.05);
+}
+
+:root[data-theme="dark"] .wx-chat-avatar,
+:root[data-theme="dark"] .wx-contact-avatar {
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.08);
+}
+
+.wx-chat-row.active,
+.wx-contact-row.active {
+  position: relative;
+}
+
+.wx-chat-row.active::before,
+.wx-contact-row.active::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 3px;
+  height: 22px;
+  border-radius: 999px;
+  background: var(--wx-accent);
+}
+
+/* ---------- 6. 舞台区（Stage） ---------- */
+.wx-stage-header {
+  background: var(--wx-header-bg);
+  -webkit-backdrop-filter: blur(20px) saturate(1.4);
+  backdrop-filter: blur(20px) saturate(1.4);
+  border-bottom: 1px solid var(--wx-border);
+}
+
+.wx-stage-title {
+  font-weight: 650;
+  letter-spacing: -0.01em;
+}
+
+.wx-stage-mode-pill,
+.wx-stage-quota-pill,
+.wx-stage-route-pill {
+  border-radius: 999px;
+  box-shadow: inset 0 0 0 1px var(--wx-border);
+  transition: box-shadow var(--dur) var(--ease);
+}
+
+.wx-hdr-btn,
+.wx-drawer-corner-btn {
+  border-radius: var(--r-sm);
+  transition: color var(--dur) var(--ease), border-color var(--dur) var(--ease),
+    background var(--dur) var(--ease), transform var(--dur) var(--ease);
+}
+
+.wx-hdr-btn:active,
+.wx-drawer-corner-btn:active {
+  transform: scale(0.95);
+}
+
+/* 舞台区不加整体入场动画：render() 每轮重写 innerHTML，重放动画会随状态更新闪烁 */
+
+/* ---------- 7. 按钮体系 ---------- */
+.btn {
+  border-radius: var(--r-md);
+  transition: background var(--dur) var(--ease), border-color var(--dur) var(--ease),
+    color var(--dur) var(--ease), box-shadow var(--dur) var(--ease),
+    transform var(--dur) var(--ease);
+}
+
+.btn:hover {
+  transform: translateY(-0.5px);
+}
+
+.btn:active {
+  transform: translateY(0.5px);
+}
+
+.btn.primary {
+  background: linear-gradient(180deg, #4c84f8 0%, var(--primary) 100%);
+  border-color: transparent;
+  box-shadow: 0 1px 2px rgba(30, 64, 175, 0.25), 0 4px 12px var(--primary-soft);
+}
+
+.btn.primary:hover {
+  background: linear-gradient(180deg, #5b91ff 0%, var(--primary-hover) 100%);
+  box-shadow: 0 2px 4px rgba(30, 64, 175, 0.3), 0 6px 16px var(--primary-soft);
+}
+
+.btn.danger {
+  box-shadow: 0 1px 2px rgba(190, 18, 60, 0.22);
+}
+
+/* ---------- 8. 模态层 ---------- */
+.inline-modal {
+  background: rgba(226, 232, 240, 0.55);
+  -webkit-backdrop-filter: blur(20px) saturate(1.3);
+  backdrop-filter: blur(20px) saturate(1.3);
+}
+
+:root[data-theme="dark"] .inline-modal {
+  background: rgba(8, 10, 14, 0.55);
+}
+
+.inline-modal.animate-in {
+  animation: maam-fade-in 0.18s var(--ease);
+}
+
+.inline-modal.animate-in .modal-card {
+  animation: maam-card-in 0.22s var(--ease);
+}
+
+@keyframes maam-card-in {
+  from {
+    opacity: 0;
+    transform: translateY(10px) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+.modal-card {
+  border-radius: var(--r-xl);
+  box-shadow: var(--sh-3);
+  border: 1px solid var(--border);
+}
+
+.modal-title {
+  font-size: 15px;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+}
+
+.modal-input,
+.modal-textarea {
+  border-radius: var(--r-md);
+  background: var(--list-bg);
+  transition: border-color var(--dur) var(--ease), box-shadow var(--dur) var(--ease),
+    background var(--dur) var(--ease);
+}
+
+.modal-input:focus,
+.modal-textarea:focus {
+  border-color: var(--primary);
+  box-shadow: 0 0 0 3px var(--primary-soft);
+}
+
+.modal-footer {
+  padding-top: 4px;
+  border-top: 1px solid var(--border);
+}
+
+/* ---------- 9. 滚动条（统一细窄圆角） ---------- */
+.wx-list-scroll::-webkit-scrollbar,
+.modal-card::-webkit-scrollbar,
+.wx-drawer-body::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+.wx-list-scroll::-webkit-scrollbar-thumb,
+.modal-card::-webkit-scrollbar-thumb,
+.wx-drawer-body::-webkit-scrollbar-thumb {
+  border-radius: 999px;
+  background: rgba(20, 32, 61, 0.16);
+  border: 2px solid transparent;
+  background-clip: padding-box;
+}
+
+.wx-list-scroll::-webkit-scrollbar-thumb:hover,
+.modal-card::-webkit-scrollbar-thumb:hover,
+.wx-drawer-body::-webkit-scrollbar-thumb:hover {
+  background: rgba(20, 32, 61, 0.3);
+  background-clip: padding-box;
+}
+
+.wx-list-scroll::-webkit-scrollbar-track,
+.modal-card::-webkit-scrollbar-track,
+.wx-drawer-body::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+:root[data-theme="dark"] .wx-list-scroll::-webkit-scrollbar-thumb,
+:root[data-theme="dark"] .modal-card::-webkit-scrollbar-thumb,
+:root[data-theme="dark"] .wx-drawer-body::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.16);
+  background-clip: padding-box;
+}
+
+:root[data-theme="dark"] .wx-list-scroll::-webkit-scrollbar-thumb:hover,
+:root[data-theme="dark"] .modal-card::-webkit-scrollbar-thumb:hover,
+:root[data-theme="dark"] .wx-drawer-body::-webkit-scrollbar-thumb:hover {
+  background: rgba(255, 255, 255, 0.3);
+  background-clip: padding-box;
+}
+
+/* ---------- 10. 顶栏 Toast ---------- */
+.desktop-shell.wx-desktop > .wx-top-toast,
+.wx-mobile > .wx-top-toast {
+  border-radius: 999px;
+  box-shadow: var(--sh-3);
+  animation: maam-toast-in 0.24s var(--ease);
+}
+
+@keyframes maam-toast-in {
+  from {
+    opacity: 0;
+    transform: translate(-50%, -8px);
+  }
+  to {
+    opacity: 1;
+    transform: translate(-50%, 0);
+  }
+}
+
+/* ---------- 11. 卡片与抽屉 ---------- */
+.wx-drawer-card,
+.wx-note-card,
+.wx-pool-card {
+  border-radius: var(--r-lg);
+  box-shadow: var(--sh-1);
+  transition: box-shadow var(--dur) var(--ease), transform var(--dur) var(--ease);
+}
+
+.wx-note-card:hover,
+.wx-pool-card:hover {
+  box-shadow: var(--sh-2);
+  transform: translateY(-1px);
+}
+
+.wx-quota-bar {
+  border-radius: 999px;
+  overflow: hidden;
+}
+
+/* ---------- 12. 动效兜底（系统减弱动效时） ---------- */
+@media (prefers-reduced-motion: reduce) {
+  .btn,
+  .btn:hover,
+  .btn:active,
+  .wx-rail-btn,
+  .wx-rail-util-btn,
+  .wx-note-card,
+  .wx-pool-card,
+  .wx-hdr-btn,
+  .wx-drawer-corner-btn,
+  .wx-stage-primary,
+  .right-placeholder,
+  .wx-top-toast,
+  .inline-modal.animate-in,
+  .inline-modal.animate-in .modal-card {
+    animation: none !important;
+    transition: none !important;
+    transform: none !important;
+  }
+}
