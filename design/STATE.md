@@ -91,12 +91,18 @@
 
 | 编号 | 任务 | 交接单 | 状态 |
 |---|---|---|---|
-| T1 | 分屏验证与打磨（比例拖动、内存展示） | `design/task-t1-split.md` | 后端已成，待实测 |
+| T1 | 分屏验证与打磨（比例拖动、内存展示） | `design/task-t1-split.md` | 后端已成，**仍待目视验证** |
 | T2 | 剧场（双账号自动接力） | `design/task-t2-theater.md` | 未开始 |
-| T3 | 账号级内存显示 | `design/task-t3-memory.md` | 未开始 |
-| T4 | 命令面板（Ctrl+K） | `design/task-t4-command-palette.md` | 未开始 |
+| T3 | 账号级内存显示 | `design/task-t3-memory.md` | **已完成**（`480d28c`，含 3 个单测） |
+| T4 | 命令面板（Cmd/Ctrl+K） | `design/task-t4-command-palette.md` | **已完成**（`480d28c`），英文文案待补 `src/locales/en.ts` |
+| C1 | Cue 登录后掉线（诊断） | `design/task-cue-login.md` | **已完成**（根因：本地读回为空被当成未登录） |
+| C2 | Cue 修复 A/B | `task-cue-fix-a.md` / `task-cue-fix-b.md` | **已完成**（`480d28c`） |
+| C3 | Cue 修复 C（token 落盘 + 回退） | `design/task-cue-fix-c.md` | 进行中 |
+| U1 | 合并上游 v0.7.0（内置大脑 / 电脑操控 / MCP 桥） | `design/upstream-v0.7.0-merge-plan.md` | 未开始，**排在本批收尾之后** |
 
-**合并方式**：每项任务完成后，按下节「构建与验收」跑一遍即可，不需要人来判断合并。
+**T1 为什么还挂在那**：这个 app 是原生子 webview 叠在 HTML 层之上，AX 树报的窗口坐标属于
+`Muse · 主号` 子窗口而不是屏幕上的画面。盲点会点进真实账号的会话里。要验证必须人工点，
+或者找到能安全定位的方式。
 
 ### 派发方式：本地 agent 桥
 

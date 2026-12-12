@@ -4,8 +4,12 @@ use crate::protocol_client::{
 };
 use crate::storage::{GroupMediaAttachment, QuotaDetail};
 use futures_util::{SinkExt, StreamExt};
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::{BTreeMap, HashSet};
+use std::fs;
+use std::io::Write as _;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use tokio_tungstenite::tungstenite::{
   client::IntoClientRequest, http::HeaderValue, Message,
@@ -218,6 +222,112 @@ pub fn build_cue_cookie_specs(token: &str) -> Vec<crate::platform::ImportedCooki
       max_age_secs: max_age,
     },
   ]
+}
+
+/// 账号级 token 落盘文件名（`<app_data>/profiles/<uuid>/cue-session.json`）。
+pub const CUE_SESSION_FILE: &str = "cue-session.json";
+
+/// 落盘格式：`{"version":1,"token":"...","issuedAtMs":<now>}`。
+///
+/// 只保留最小字段，不写任何身份信息；字段缺失 / 类型不符一律视为无 token。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct CueSessionFile {
+  #[serde(default)]
+  version: u32,
+  #[serde(default)]
+  token: String,
+  #[serde(default, rename = "issuedAtMs")]
+  issued_at_ms: u64,
+}
+
+pub fn cue_session_token_path(profile_dir: &Path) -> PathBuf {
+  profile_dir.join(CUE_SESSION_FILE)
+}
+
+/// 用落盘 token 构造与 WK store 读取完全一致的 Cookie header。
+pub fn build_cue_cookie_header_from_token(token: &str) -> String {
+  let clean = token.trim();
+  format!("cue_session_id={clean}; session_id={clean}")
+}
+
+/// 把 token 原子写到账号目录，权限 0600（非 unix 平台跳过）。
+///
+/// 写盘失败只返回 Err 交给调用方记日志，**不能**让登录失败。
+pub fn save_cue_session_token(profile_dir: &Path, token: &str) -> Result<(), String> {
+  let clean = token.trim();
+  if clean.is_empty() {
+    return Err("Cue 会话 Token 为空".to_string());
+  }
+  fs::create_dir_all(profile_dir).map_err(|e| format!("创建 Cue 会话目录失败: {e}"))?;
+  let path = cue_session_token_path(profile_dir);
+  let payload = CueSessionFile {
+    version: 1,
+    token: clean.to_string(),
+    issued_at_ms: now_ms(),
+  };
+  let bytes = serde_json::to_vec(&payload).map_err(|e| format!("序列化 Cue 会话失败: {e}"))?;
+  let tmp = profile_dir.join(format!(".{CUE_SESSION_FILE}.{}.tmp", Uuid::new_v4().simple()));
+
+  {
+    let mut options = fs::OpenOptions::new();
+    options.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    {
+      use std::os::unix::fs::OpenOptionsExt;
+      options.mode(0o600);
+    }
+    let mut file = options
+      .open(&tmp)
+      .map_err(|e| format!("创建 Cue 会话临时文件失败: {e}"))?;
+    if let Err(err) = file.write_all(&bytes).and_then(|_| file.sync_all()) {
+      let _ = fs::remove_file(&tmp);
+      return Err(format!("写入 Cue 会话临时文件失败: {err}"));
+    }
+  }
+  #[cfg(unix)]
+  {
+    use std::os::unix::fs::PermissionsExt;
+    if let Err(err) = fs::set_permissions(&tmp, fs::Permissions::from_mode(0o600)) {
+      let _ = fs::remove_file(&tmp);
+      return Err(format!("设置 Cue 会话文件权限失败: {err}"));
+    }
+  }
+  fs::rename(&tmp, &path).map_err(|e| {
+    let _ = fs::remove_file(&tmp);
+    format!("原子替换 Cue 会话文件失败: {e}")
+  })
+}
+
+/// 读回落盘 token；文件不存在 / 损坏 / 字段缺失 / 版本不符都安全返回 `None`。
+pub fn load_cue_session_token(profile_dir: &Path) -> Option<String> {
+  let bytes = fs::read(cue_session_token_path(profile_dir)).ok()?;
+  let parsed = serde_json::from_slice::<CueSessionFile>(&bytes).ok()?;
+  if parsed.version != 1 {
+    return None;
+  }
+  let token = parsed.token.trim().to_string();
+  if token.is_empty() {
+    None
+  } else {
+    Some(token)
+  }
+}
+
+/// 删除落盘 token（登出 / 删除账号 / 服务端判定失效 / UUID 冲突清理）。
+///
+/// 删除失败只记日志并返回 `false`，绝不中断调用方流程；日志不含 token。
+pub fn clear_cue_session_token(profile_dir: &Path) -> bool {
+  let path = cue_session_token_path(profile_dir);
+  match fs::remove_file(&path) {
+    Ok(()) => true,
+    Err(err) if err.kind() == std::io::ErrorKind::NotFound => true,
+    Err(err) => {
+      eprintln!(
+        "[cue-diag] cue-session-clear result=err file={CUE_SESSION_FILE} msg={err}"
+      );
+      false
+    }
+  }
 }
 
 pub fn extract_session_uid_from_url(raw: &str) -> Option<String> {

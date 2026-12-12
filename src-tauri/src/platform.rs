@@ -3047,10 +3047,17 @@ fn cue_relay_marker_path(relay_app: &Path) -> std::path::PathBuf {
 /// 需要清理的遗留 relay app 绝对路径（可能不存在，调用方自行判存在）。
 #[cfg(target_os = "macos")]
 fn legacy_relay_app_paths(app_data_dir: &Path) -> Vec<std::path::PathBuf> {
-  LEGACY_RELAY_APP_NAMES
-    .iter()
-    .map(|name| app_data_dir.join(name))
-    .collect()
+  // 两代遗留位置都要覆盖：
+  // - 早期方案（DiehaoRelay / CueLoginRelay）直接放在 app_data_dir 根下；
+  // - 改名前的 relay（如 叠号.app）放在 cue-relay/ 子目录里。
+  // 只拼根目录会漏掉后者，导致改名残留永远清不掉、`cuedev://` 长期有两个注册者。
+  let relay_dir = cue_relay_dir(app_data_dir);
+  let mut paths = Vec::with_capacity(LEGACY_RELAY_APP_NAMES.len() * 2);
+  for name in LEGACY_RELAY_APP_NAMES {
+    paths.push(app_data_dir.join(name));
+    paths.push(relay_dir.join(name));
+  }
+  paths
 }
 
 /// marker 内容是否已是当前版本。只有完全一致才算命中，
@@ -4676,22 +4683,31 @@ mod tests {
 
   #[cfg(target_os = "macos")]
   #[test]
-  fn legacy_relay_paths_cover_rename_leftovers_only() {
+  fn legacy_relay_paths_cover_both_old_locations() {
     let dir = std::path::Path::new("/tmp/cue-app-data");
-    let names: Vec<String> = legacy_relay_app_paths(dir)
-      .iter()
-      .map(|p| {
-        assert_eq!(p.parent(), Some(dir));
-        p.file_name().unwrap().to_string_lossy().into_owned()
-      })
-      .collect();
+    let relay_dir = dir.join("cue-relay");
+    let paths = legacy_relay_app_paths(dir);
 
-    assert!(names.iter().any(|n| n == "叠号.app"), "改名前的残留必须在清理名单里");
-    assert!(names.iter().any(|n| n == "DiehaoRelay.app"));
-    assert!(names.iter().any(|n| n == "CueLoginRelay.app"));
+    // 每个遗留名字都要同时覆盖「根目录」与「cue-relay/ 子目录」两个历史位置。
+    // 改名前的 relay（叠号.app）在子目录里，只查根目录会漏掉。
+    for name in LEGACY_RELAY_APP_NAMES {
+      assert!(
+        paths.contains(&dir.join(name)),
+        "{name} 必须覆盖根目录这一代残留位置"
+      );
+      assert!(
+        paths.contains(&relay_dir.join(name)),
+        "{name} 必须覆盖 cue-relay/ 子目录这一代残留位置"
+      );
+    }
+    assert_eq!(paths.len(), LEGACY_RELAY_APP_NAMES.len() * 2);
+
     // 当前正在使用的 relay 不能被当成遗留项清理掉。
+    let names: Vec<String> = paths
+      .iter()
+      .map(|p| p.file_name().unwrap().to_string_lossy().into_owned())
+      .collect();
     assert!(!names.iter().any(|n| n == CUE_RELAY_APP_NAME));
-    assert_eq!(names.len(), LEGACY_RELAY_APP_NAMES.len());
   }
 
   #[cfg(target_os = "macos")]

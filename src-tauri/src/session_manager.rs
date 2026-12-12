@@ -10041,7 +10041,7 @@ impl SessionManager {
     }
     self.invalidate_windows_protocol_cookie_cache(&key);
 
-    let (closed_desktop_view, removed_via_relay, profile_dir_for_dot) = {
+    let (closed_desktop_view, removed_via_relay, profile_dir) = {
       let mut locked = self.inner.lock().await;
       if !locked.conflicts.is_empty() {
         return Err("存在 UUID 归属冲突，请先完成归属裁决".to_string());
@@ -10129,7 +10129,11 @@ impl SessionManager {
     };
 
     if provider_id.is_dot() {
-      crate::protocol_dot::clear_oauth_credentials(&profile_dir_for_dot);
+      crate::protocol_dot::clear_oauth_credentials(&profile_dir);
+    }
+    if provider_id.is_cue() {
+      // cue-fix-c：删除账号必须清掉落盘 token，否则会变成幽灵凭据。
+      Self::purge_cue_session_token(&profile_dir);
     }
 
     if closed_desktop_view {
@@ -10365,7 +10369,8 @@ impl SessionManager {
     }
   }
 
-  async fn read_cue_cookie_header_for_key(&self, app: &AppHandle, key: &AccountKey) -> Result<String, String> {
+  /// 只读 WK store 的 Cue Cookie header（不含落盘 token 回退），用于写入后读回诊断。
+  async fn read_cue_store_cookie_header(&self, app: &AppHandle, key: &AccountKey) -> Result<String, String> {
     let base_key = base_account_key(key);
     self
       .read_multi_host_cookie_header(
@@ -10378,6 +10383,56 @@ impl SessionManager {
         ],
       )
       .await
+  }
+
+  /// 读取 Cue 的 Cookie header：WK store 优先，读不到才回退到落盘 token（cue-fix-c）。
+  async fn read_cue_cookie_header_for_key(&self, app: &AppHandle, key: &AccountKey) -> Result<String, String> {
+    let base_key = base_account_key(key);
+    let profile_dir = {
+      let locked = self.inner.lock().await;
+      locked.app_data_dir.join("profiles").join(&base_key.uuid)
+    };
+    let store_read = self.read_cue_store_cookie_header(app, key).await;
+    Self::resolve_cue_cookie_header(store_read, &profile_dir)
+  }
+
+  /// Cookie header 的回退决策（纯函数，便于单测覆盖）。
+  ///
+  /// - WK store 读到可用 Cue token：原样返回，语义与 cue-fix-c 之前完全一致
+  /// - 读到空串 / 不含 Cue token / 读取报错：回退 `cue-session.json`
+  /// - 回退也没有 token：保持原来的返回值（空串或原始错误），不制造假登录态
+  fn resolve_cue_cookie_header(store_read: Result<String, String>, profile_dir: &Path) -> Result<String, String> {
+    let fallback_reason = match &store_read {
+      Ok(header) if crate::protocol_cue::extract_cue_token(header).is_some() => return store_read,
+      Ok(_) => "empty",
+      Err(_) => "error",
+    };
+    match crate::protocol_cue::load_cue_session_token(profile_dir) {
+      Some(token) => {
+        let header = crate::protocol_cue::build_cue_cookie_header_from_token(&token);
+        eprintln!(
+          "[cue-diag] cue-cookie-read fallback=hit reason={fallback_reason} {}",
+          crate::protocol_cue::describe_cookie_header(&header)
+        );
+        Ok(header)
+      }
+      None => {
+        eprintln!("[cue-diag] cue-cookie-read fallback=miss reason={fallback_reason} file={}", crate::protocol_cue::CUE_SESSION_FILE);
+        store_read
+      }
+    }
+  }
+
+  /// 删除账号级落盘 token（cue-fix-c）。删除失败只记日志，不中断流程。
+  fn purge_cue_session_token(profile_dir: &Path) -> bool {
+    crate::protocol_cue::clear_cue_session_token(profile_dir)
+  }
+
+  /// 只有服务端明确判定失效（`*_server_auth` / 401 / 403）才允许删落盘 token；
+  /// 本地空读、WebView 探针误判都不得删，否则会把还能用的凭据清掉。
+  fn is_server_auth_logout_reason(reason: &str) -> bool {
+    let lowered = reason.to_ascii_lowercase();
+    lowered.contains("server_auth") || lowered.contains("401") || lowered.contains("403")
   }
 
   async fn read_xiaodou_cookie_header_for_key(&self, app: &AppHandle, key: &AccountKey) -> Result<String, String> {
@@ -10467,7 +10522,7 @@ impl SessionManager {
       )
     };
 
-    let cookie_header = format!("cue_session_id={clean_tok}; session_id={clean_tok}");
+    let cookie_header = crate::protocol_cue::build_cue_cookie_header_from_token(clean_tok);
     let identity = match crate::protocol_cue::check_session(proxy_url.as_ref(), &cookie_header).await {
       crate::protocol_client::ProtocolOutcome::Ok(id) => {
         eprintln!(
@@ -10494,6 +10549,24 @@ impl SessionManager {
     };
 
     let entry_url = Url::parse("https://cue.im/").map_err(|_| "Cue 入口地址无效".to_string())?;
+
+    // cue-fix-c：token 落盘到账号目录，读取时可在此后回退。
+    // 写盘失败只记日志，绝不能让登录失败。
+    let token_persisted = match crate::protocol_cue::save_cue_session_token(&profile_dir, clean_tok) {
+      Ok(()) => {
+        eprintln!(
+          "[cue-diag] token-persist result=ok file={} token_len={}",
+          crate::protocol_cue::CUE_SESSION_FILE,
+          clean_tok.len()
+        );
+        true
+      }
+      Err(err) => {
+        eprintln!("[cue-diag] token-persist result=err msg={err}");
+        false
+      }
+    };
+
     let specs = crate::protocol_cue::build_cue_cookie_specs(clean_tok);
     let spec_names: Vec<&str> = specs.iter().map(|s| s.name.as_str()).collect();
     eprintln!(
@@ -10514,9 +10587,8 @@ impl SessionManager {
     }
     write_res?;
 
-    // 写入后立即读回校验：读到 0 枚说明 Cookie 并没真正落进 profile，
-    // 这时绝不能把账号标成「已连接」。
-    let readback = self.read_cue_cookie_header_for_key(app, &key).await;
+    // 写入后立即读回校验：这里只读 WK store（不回退），空读要留下诊断。
+    let readback = self.read_cue_store_cookie_header(app, &key).await;
     let readback_desc = match &readback {
       Ok(header) => format!("ok {}", crate::protocol_cue::describe_cookie_header(header)),
       Err(err) => format!("err msg={err}"),
@@ -10528,10 +10600,20 @@ impl SessionManager {
     eprintln!("[cue-diag] cookie-readback result={readback_desc}");
     if readback_count == 0 {
       eprintln!(
-        "[cue-diag] cookie-readback empty-error write_ok={write_ok} read_err={} —— 不标记为已连接",
+        "[cue-diag] cookie-readback empty-error write_ok={write_ok} read_err={} token_persisted={token_persisted}",
         readback.is_err()
       );
-      return Err(crate::protocol_cue::CUE_LOCAL_READ_FAILED_HINT.to_string());
+      if !token_persisted {
+        // 读回为空且连落盘都失败：没有任何可用的凭据来源，才报可重试错误。
+        eprintln!("[cue-diag] cookie-readback abort=no_fallback —— 不标记为已连接");
+        return Err(crate::protocol_cue::CUE_LOCAL_READ_FAILED_HINT.to_string());
+      }
+      // cue-fix-c：WK store 读回为空但 token 已落盘，读取路径会回退到 cue-session.json，
+      // 不再把登录判死（A 的 return Err 会让 Cue 永远登录不上）。
+      eprintln!(
+        "[cue-diag] cookie-readback fallback=armed source={} —— 继续完成登录",
+        crate::protocol_cue::CUE_SESSION_FILE
+      );
     }
 
     let resolved_id = identity.email.or(identity.name);
@@ -17613,7 +17695,7 @@ impl SessionManager {
     }
     self.invalidate_windows_protocol_cookie_cache(&key);
 
-    let (was_active, closed_desktop_view, dot_profile_dir) = {
+    let (was_active, closed_desktop_view, profile_dir) = {
       let mut locked = self.inner.lock().await;
       if !locked.conflicts.is_empty() {
         return Err("存在 UUID 归属冲突，请先完成归属裁决".to_string());
@@ -17679,7 +17761,11 @@ impl SessionManager {
     };
 
     if provider_id.is_dot() {
-      crate::protocol_dot::clear_oauth_credentials(&dot_profile_dir);
+      crate::protocol_dot::clear_oauth_credentials(&profile_dir);
+    }
+    if provider_id.is_cue() {
+      // cue-fix-c：登出必须清掉落盘 token。
+      Self::purge_cue_session_token(&profile_dir);
     }
 
     if closed_desktop_view {
@@ -21249,11 +21335,17 @@ impl SessionManager {
 
     let mut locked = self.inner.lock().await;
     let mut kept_first = false;
+    let profiles_root = locked.app_data_dir.join("profiles");
+    // 被改 uuid 的 Cue 账号：原 uuid 目录下的 token 会变成幽灵凭据，必须清掉。
+    let mut stale_cue_profile_dirs: Vec<PathBuf> = Vec::new();
     for acc in &mut locked.store.accounts {
       if acc.uuid == uuid {
         if acc.provider_id == keep_provider && !kept_first {
           kept_first = true;
         } else {
+          if acc.provider_id.is_cue() {
+            stale_cue_profile_dirs.push(profiles_root.join(&uuid));
+          }
           acc.uuid = Uuid::new_v4().hyphenated().to_string();
         }
       }
@@ -21263,6 +21355,9 @@ impl SessionManager {
       locked.notice = None;
     }
     save_store_atomic(&locked.store_path, &locked.store)?;
+    for stale_dir in stale_cue_profile_dirs {
+      Self::purge_cue_session_token(&stale_dir);
+    }
     Ok(Self::snapshot_from_locked(&locked))
   }
 
@@ -25226,6 +25321,15 @@ impl SessionManager {
     self.invalidate_windows_protocol_cookie_cache(&base_account_key(&key));
     if key.provider_id.is_cue() {
       self.stop_cue_realtime_listener(&key.uuid);
+      // cue-fix-c：只有服务端明确判定失效（401/403）才删落盘 token；
+      // 本地空读 / WebView 探针误判保留凭据，避免误清还能用的会话。
+      if Self::is_server_auth_logout_reason(reason) {
+        let profile_dir = {
+          let locked = self.inner.lock().await;
+          locked.app_data_dir.join("profiles").join(&key.uuid)
+        };
+        Self::purge_cue_session_token(&profile_dir);
+      }
     }
     let snap_opt = {
       let mut locked = self.inner.lock().await;
@@ -35749,5 +35853,185 @@ mod tests {
       410
     );
     let _ = std::fs::remove_dir_all(&temp_dir);
+  }
+
+  // ---- cue-fix-c：token 落盘 / 回退 / 清理 ----
+
+  fn cue_test_profile_dir(tag: &str) -> (PathBuf, PathBuf) {
+    let root = std::env::temp_dir().join(format!("maam-cue-session-{tag}-{}", Uuid::new_v4()));
+    let profile_dir = root.join("profiles").join("00000000-0000-4000-8000-0000000c0001");
+    (root, profile_dir)
+  }
+
+  #[test]
+  fn cue_session_token_round_trips_with_0600() {
+    let (root, profile_dir) = cue_test_profile_dir("persist");
+    let token = "tok_persist_cue_abc123";
+    crate::protocol_cue::save_cue_session_token(&profile_dir, token).expect("落盘 token 必须成功");
+
+    let path = crate::protocol_cue::cue_session_token_path(&profile_dir);
+    assert_eq!(
+      path.file_name().and_then(|n| n.to_str()),
+      Some("cue-session.json")
+    );
+    assert_eq!(
+      crate::protocol_cue::load_cue_session_token(&profile_dir).as_deref(),
+      Some(token)
+    );
+
+    let raw = std::fs::read_to_string(&path).expect("read cue-session.json");
+    let parsed: serde_json::Value = serde_json::from_str(&raw).expect("合法 JSON");
+    assert_eq!(parsed["version"], serde_json::json!(1));
+    assert_eq!(parsed["token"], serde_json::json!(token));
+    assert!(parsed["issuedAtMs"].as_u64().unwrap_or(0) > 0);
+    assert_eq!(
+      parsed.as_object().expect("object").len(),
+      3,
+      "只允许 version/token/issuedAtMs 三个字段"
+    );
+
+    #[cfg(unix)]
+    {
+      use std::os::unix::fs::PermissionsExt;
+      let mode = std::fs::metadata(&path)
+        .expect("stat cue-session.json")
+        .permissions()
+        .mode()
+        & 0o777;
+      assert_eq!(mode, 0o600, "token 文件必须是 0600，实际 {mode:o}");
+    }
+
+    // 目录里不允许残留临时文件
+    let leftovers: Vec<_> = std::fs::read_dir(&profile_dir)
+      .expect("read profile dir")
+      .filter_map(|e| e.ok())
+      .map(|e| e.file_name().to_string_lossy().to_string())
+      .filter(|name| name != "cue-session.json")
+      .collect();
+    assert!(leftovers.is_empty(), "临时文件必须清干净: {leftovers:?}");
+
+    let _ = std::fs::remove_dir_all(&root);
+  }
+
+  #[test]
+  fn cue_cookie_header_falls_back_to_persisted_token() {
+    let (root, profile_dir) = cue_test_profile_dir("fallback");
+    let token = "tok_fallback_cue_xyz";
+    let expected = format!("cue_session_id={token}; session_id={token}");
+    crate::protocol_cue::save_cue_session_token(&profile_dir, token).expect("落盘 token 必须成功");
+
+    // WK store 为空串 → 回退
+    assert_eq!(
+      SessionManager::resolve_cue_cookie_header(Ok(String::new()), &profile_dir).unwrap(),
+      expected,
+      "空读必须回退到落盘 token"
+    );
+    // WK store 读取报错 → 回退
+    assert_eq!(
+      SessionManager::resolve_cue_cookie_header(Err("wakeup failed".to_string()), &profile_dir).unwrap(),
+      expected,
+      "读取报错也必须回退"
+    );
+    // WK store 只读到别的 Cookie（没有 Cue token）→ 回退
+    assert_eq!(
+      SessionManager::resolve_cue_cookie_header(Ok("other=1".to_string()), &profile_dir).unwrap(),
+      expected,
+      "读到不含 Cue token 的 header 也要回退"
+    );
+    // WK store 正常读到时不得被落盘 token 覆盖
+    let store_header = "cue_session_id=wk_tok; other=1";
+    assert_eq!(
+      SessionManager::resolve_cue_cookie_header(Ok(store_header.to_string()), &profile_dir).unwrap(),
+      store_header
+    );
+
+    // 没有落盘 token 时保持原语义：空读仍是空串，报错仍是报错
+    let (root2, empty_profile_dir) = cue_test_profile_dir("fallback-miss");
+    assert_eq!(
+      SessionManager::resolve_cue_cookie_header(Ok(String::new()), &empty_profile_dir).unwrap(),
+      ""
+    );
+    assert!(SessionManager::resolve_cue_cookie_header(
+      Err("wakeup failed".to_string()),
+      &empty_profile_dir
+    )
+    .is_err());
+
+    let _ = std::fs::remove_dir_all(&root);
+    let _ = std::fs::remove_dir_all(&root2);
+  }
+
+  #[test]
+  fn cue_session_token_removed_on_logout_and_account_delete() {
+    let (root, profile_dir) = cue_test_profile_dir("cleanup");
+    let path = crate::protocol_cue::cue_session_token_path(&profile_dir);
+
+    // 登出（clear_account_data 走的就是这个清理函数）
+    crate::protocol_cue::save_cue_session_token(&profile_dir, "tok_logout").unwrap();
+    assert!(path.exists());
+    assert!(SessionManager::purge_cue_session_token(&profile_dir));
+    assert!(!path.exists(), "登出后 cue-session.json 必须消失");
+    assert_eq!(crate::protocol_cue::load_cue_session_token(&profile_dir), None);
+
+    // 删除账号（remove_account 走的是同一个清理函数），且重复删除必须幂等
+    crate::protocol_cue::save_cue_session_token(&profile_dir, "tok_delete").unwrap();
+    assert!(path.exists());
+    assert!(SessionManager::purge_cue_session_token(&profile_dir));
+    assert!(!path.exists(), "删除账号后 cue-session.json 必须消失");
+    assert!(
+      SessionManager::purge_cue_session_token(&profile_dir),
+      "已删除时再清一次不能报错"
+    );
+
+    // 服务端 401 的 reason 才允许清 token，本地空读 / 探针误判不许清
+    assert!(SessionManager::is_server_auth_logout_reason("sync_messages_server_auth"));
+    assert!(SessionManager::is_server_auth_logout_reason("refresh_server_auth"));
+    assert!(!SessionManager::is_server_auth_logout_reason("webview_tick_logged_out"));
+    assert!(!SessionManager::is_server_auth_logout_reason("webview_probe_logged_out"));
+
+    let _ = std::fs::remove_dir_all(&root);
+  }
+
+  #[test]
+  fn corrupt_cue_session_file_is_safely_ignored() {
+    let (root, profile_dir) = cue_test_profile_dir("corrupt");
+    std::fs::create_dir_all(&profile_dir).expect("create profile dir");
+    let path = crate::protocol_cue::cue_session_token_path(&profile_dir);
+
+    // 1) 非 JSON
+    std::fs::write(&path, b"not-json").expect("write corrupt file");
+    assert_eq!(crate::protocol_cue::load_cue_session_token(&profile_dir), None);
+    assert_eq!(
+      SessionManager::resolve_cue_cookie_header(Ok(String::new()), &profile_dir).unwrap(),
+      "",
+      "损坏文件不得造出假 header"
+    );
+
+    // 2) 空文件
+    std::fs::write(&path, b"").expect("write empty file");
+    assert_eq!(crate::protocol_cue::load_cue_session_token(&profile_dir), None);
+
+    // 3) 缺 token 字段
+    std::fs::write(&path, br#"{"version":1,"issuedAtMs":1700000000000}"#).expect("write no-token file");
+    assert_eq!(crate::protocol_cue::load_cue_session_token(&profile_dir), None);
+
+    // 4) token 只有空白
+    std::fs::write(&path, br#"{"version":1,"token":"   ","issuedAtMs":1}"#).expect("write blank token");
+    assert_eq!(crate::protocol_cue::load_cue_session_token(&profile_dir), None);
+
+    // 5) 版本不符
+    std::fs::write(&path, br#"{"version":99,"token":"tok_old","issuedAtMs":1}"#).expect("write v99");
+    assert_eq!(crate::protocol_cue::load_cue_session_token(&profile_dir), None);
+
+    // 6) 路径根本不存在
+    let (root2, missing_dir) = cue_test_profile_dir("missing");
+    assert_eq!(crate::protocol_cue::load_cue_session_token(&missing_dir), None);
+    assert_eq!(
+      SessionManager::resolve_cue_cookie_header(Ok(String::new()), &missing_dir).unwrap(),
+      ""
+    );
+
+    let _ = std::fs::remove_dir_all(&root);
+    let _ = std::fs::remove_dir_all(&root2);
   }
 }

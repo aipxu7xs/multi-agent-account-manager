@@ -1,0 +1,14 @@
+[
+  {
+    "id": "cue-fix-c",
+    "brief": "design/task-cue-fix-c.md",
+    "files": ["src-tauri/src/session_manager.rs", "src-tauri/src/protocol_cue.rs"],
+    "constraints": [
+      "token 必须 0600 落盘到 profiles/<uuid>/cue-session.json，写盘失败不能让登录失败",
+      "读取顺序：WK store 优先，为空或报错才回退到落盘 token；只对 Cue 生效",
+      "把 A 引入的「读回 0 枚就返回 Err」放宽为「有落盘 token 就继续」",
+      "登出 / 删除账号 / 服务端 401 三条路径必须删除 cue-session.json",
+      "日志绝对不能出现 token 原文"
+    ]
+  }
+]
