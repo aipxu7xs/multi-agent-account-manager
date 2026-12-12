@@ -12715,7 +12715,26 @@ function scheduleSnapshotRender(): void {
   });
 }
 
+/// 临时性能探针：记录每次 render 的耗时与产生的 DOM 节点数，
+/// 浮层显示在左下角，方便截图读数。定位到具体瓶颈后可移除。
+const __renderProbe = { ms: 0, nodes: 0, at: 0 };
+
+function __paintRenderProbe(): void {
+  let el = document.querySelector<HTMLElement>("#render-probe");
+  if (!el) {
+    el = document.createElement("div");
+    el.id = "render-probe";
+    el.style.cssText =
+      "position:fixed;left:8px;bottom:8px;z-index:99999;padding:2px 6px;border-radius:4px;" +
+      "background:rgba(0,0,0,.72);color:#8f8;font:11px/1.4 ui-monospace,monospace;pointer-events:none;";
+    document.body.appendChild(el);
+  }
+  __renderProbe.at = Date.now();
+  el.textContent = `render ${__renderProbe.ms.toFixed(1)}ms · dom ${__renderProbe.nodes}`;
+}
+
 function render(): void {
+  const __renderT0 = performance.now();
   const root = document.querySelector<HTMLElement>("#app");
   if (!root || !snapshot) return;
   const sameModal = modal.kind !== "none" && modal.kind === lastRenderedModalKind;
@@ -12884,6 +12903,9 @@ function render(): void {
     }
   }
   restoreScrollPosition();
+  __renderProbe.ms = performance.now() - __renderT0;
+  __renderProbe.nodes = root.querySelectorAll("*").length;
+  __paintRenderProbe();
   lastRenderedModalKind = modal.kind;
   shouldAnimateModal = false;
   if (
