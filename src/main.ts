@@ -1274,7 +1274,7 @@ const ICON_REFRESH = `<svg width="13" height="13" viewBox="0 0 24 24" fill="none
 const ICON_EDIT = `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"/></svg>`;
 const ICON_TRASH = `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg>`;
 const ICON_USER_PLUS = `<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><line x1="19" y1="8" x2="19" y2="14"/><line x1="22" y1="11" x2="16" y2="11"/></svg>`;
-const ICON_UPDATE = `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>`;
+// const ICON_UPDATE = `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>`;
 const ICON_SETTINGS = `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>`;
 const ICON_THEME_DARK = `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>`;
 const ICON_THEME_LIGHT = `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><line x1="12" y1="2" x2="12" y2="4"/><line x1="12" y1="20" x2="12" y2="22"/><line x1="4.93" y1="4.93" x2="6.34" y2="6.34"/><line x1="17.66" y1="17.66" x2="19.07" y2="19.07"/><line x1="2" y1="12" x2="4" y2="12"/><line x1="20" y1="12" x2="22" y2="12"/><line x1="6.34" y1="17.66" x2="4.93" y2="19.07"/><line x1="19.07" y1="4.93" x2="17.66" y2="6.34"/></svg>`;
@@ -1298,8 +1298,8 @@ const ICON_POOL_RAIL = `<svg width="20" height="20" viewBox="0 0 24 24" fill="no
 const ICON_MORE_DOTS = `<svg width="17" height="17" viewBox="0 0 24 24" fill="currentColor"><circle cx="5" cy="12" r="1.8"/><circle cx="12" cy="12" r="1.8"/><circle cx="19" cy="12" r="1.8"/></svg>`;
 const ICON_CHEVRON_DOWN = `<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"/></svg>`;
 const ICON_CHEVRON_RIGHT = `<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"/></svg>`;
-const ICON_COMMUNITY = `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><path d="M14 14h3v3h-3z"/><path d="M20 14v7h-6"/></svg>`;
-const ICON_SPONSOR = `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 21s-7-4.5-9.2-8.5C1 9.1 2.7 5 6.5 5c2.2 0 4 1.2 5.5 3 1.5-1.8 3.3-3 5.5-3C21.3 5 23 9.1 21.2 12.5 19 16.5 12 21 12 21z"/></svg>`;
+// const ICON_COMMUNITY = `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><path d="M14 14h3v3h-3z"/><path d="M20 14v7h-6"/></svg>`;
+// const ICON_SPONSOR = `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 21s-7-4.5-9.2-8.5C1 9.1 2.7 5 6.5 5c2.2 0 4 1.2 5.5 3 1.5-1.8 3.3-3 5.5-3C21.3 5 23 9.1 21.2 12.5 19 16.5 12 21 12 21z"/></svg>`;
 const ICON_WIN_MIN = `<svg width="10" height="10" viewBox="0 0 12 12" stroke="currentColor" stroke-width="1.4"><line x1="2" y1="6" x2="10" y2="6"/></svg>`;
 const ICON_WIN_MAX = `<svg width="10" height="10" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.2"><rect x="2.5" y="2.5" width="7" height="7" rx="0.8"/></svg>`;
 const ICON_WIN_CLOSE = `<svg width="10" height="10" viewBox="0 0 12 12" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"><line x1="2.5" y1="2.5" x2="9.5" y2="9.5"/><line x1="9.5" y1="2.5" x2="2.5" y2="9.5"/></svg>`;
@@ -2051,6 +2051,7 @@ let dshPluginProfile: "web" | "desktop" = "web";
 const dshPluginLog: DshPluginLogEntry[] = [];
 let dshPendingExpanded = false;
 let dshWebStatus: DshWebStatus | null = null;
+let dshWebStageOpen = false;
 let dshWebSession: DshWebSession | null = null;
 let dshWebStatusLoaded = false;
 let dshWebStatusLoading = false;
@@ -2758,6 +2759,24 @@ function bindStatusbarProxies(): void {
       return;
     }
 
+    const viewBtn = target?.closest<HTMLElement>("[data-dsh-view]");
+    if (viewBtn) {
+      event.preventDefault();
+      pluginMarketView = (viewBtn.dataset.dshView as "installed" | "market") || "installed";
+      if (pluginMarketView === "market") void ensurePluginMarketReady();
+      rerenderPreservingScroll();
+      return;
+    }
+
+    const catBtn = target?.closest<HTMLElement>("[data-market-cat]");
+    if (catBtn) {
+      event.preventDefault();
+      pluginMarketCategory = catBtn.dataset.marketCat || "all";
+      pluginMarketOffset = 0;
+      void queryPluginMarket();
+      return;
+    }
+
     const dshWebBtn = target?.closest<HTMLElement>("[data-dshweb-action]");
     if (dshWebBtn) {
       event.preventDefault();
@@ -2768,6 +2787,8 @@ function bindStatusbarProxies(): void {
         void stopDshWeb();
       } else if (action === "open") {
         void openDshWeb();
+      } else if (action === "close") {
+        void closeDshWebStage();
       } else if (action === "copy") {
         const copyTarget = dshWebBtn.dataset.dshwebCopy ?? "";
         if (copyTarget === "url") {
@@ -2786,7 +2807,17 @@ function bindStatusbarProxies(): void {
       const action = dshBtn.dataset.dshAction ?? "";
       const profile: DshPluginProfile = dshBtn.dataset.dshProfile === "desktop" ? "desktop" : "web";
       const pkg = dshBtn.dataset.dshPkg ?? "";
-      if (action === "refresh") {
+      if (action === "view") {
+        pluginMarketView = (dshBtn.dataset.dshView as "installed" | "market") || "installed";
+        rerenderPreservingScroll();
+      } else if (action === "market-refresh") {
+        void refreshPluginMarketIndex();
+      } else if (action === "market-more") {
+        pluginMarketOffset += PLUGIN_MARKET_PAGE_SIZE;
+        void queryPluginMarket();
+      } else if (action === "market-install") {
+        void installMarketPlugin(dshBtn.dataset.marketPkg ?? "", dshBtn.dataset.marketName ?? "");
+      } else if (action === "refresh") {
         void refreshDshPlugins();
         void refreshDshWebStatus();
       } else if (action === "switch-profile") {
@@ -2911,19 +2942,6 @@ function renderDesktopLeftRail(state: ManagerSnapshot): string {
         <button id="theme-toggle-btn" class="wx-rail-util-btn" title="${tHtml("外观主题：{0}（点击切换）", themeLabel(themeMode))}" type="button">
           ${themeIcon(themeMode)}
           <span>${themeLabel(themeMode)}</span>
-        </button>
-        <button id="check-update-btn" class="wx-rail-util-btn ${updateState.result?.hasUpdate ? "has-update" : ""}" title="${updateState.result?.hasUpdate ? t("发现新版本 v{0}（点击更新）", escapeHtml(updateState.result.latestVersion)) : t("检查更新")}" type="button">
-          ${ICON_UPDATE}
-          <span>${updateState.result?.hasUpdate ? t("新版") : t("更新")}</span>
-          ${updateState.result?.hasUpdate ? `<span class="update-dot" aria-hidden="true"></span>` : ""}
-        </button>
-        <button id="community-btn" class="wx-rail-util-btn" title="${tHtml("加入 AI 交流群 · QQ 1134249277")}" type="button">
-          ${ICON_COMMUNITY}
-          <span>${tHtml("交流群")}</span>
-        </button>
-        <button id="sponsor-btn" class="wx-rail-util-btn" title="${tHtml("Token 赞助 · 支持项目持续维护")}" type="button">
-          ${ICON_SPONSOR}
-          <span>${tHtml("赞助")}</span>
         </button>
         <button id="settings-btn" class="wx-rail-util-btn ${state.globalShortcutError ? "has-warn" : ""}" title="${state.globalShortcutError ? escapeHtml(state.globalShortcutError) : t("托盘常驻与全局快捷键设置")}" type="button">
           ${ICON_SETTINGS}
@@ -3953,7 +3971,221 @@ function ensureDshPluginsLoaded(): void {
   });
 }
 
+/* ---------- 插件市场（awesome-dsh-plugin 社区索引） ---------- */
+type PluginMarketItem = {
+  name: string;
+  owner: string;
+  url: string;
+  page: string;
+  category: string;
+  description: string;
+  npm: string;
+  version: string;
+  stars: number;
+  downloads: number;
+  install: string;
+};
+type PluginMarketStatus = {
+  cached: boolean;
+  total: number;
+  updated: string;
+  bytes: number;
+  fetched_at_ms: number;
+};
+type PluginMarketPage = { total_matched: number; offset: number; items: PluginMarketItem[] };
+type PluginMarketCategory = { id: string; label: string; count: number };
+
+let pluginMarketView: "installed" | "market" = "installed";
+let pluginMarketStatus: PluginMarketStatus | null = null;
+let pluginMarketCategories: PluginMarketCategory[] = [];
+let pluginMarketItems: PluginMarketItem[] = [];
+let pluginMarketTotal = 0;
+let pluginMarketOffset = 0;
+let pluginMarketQuery = "";
+let pluginMarketCategory = "all";
+let pluginMarketSort = "stars";
+let pluginMarketLoading = false;
+let pluginMarketRefreshing = false;
+let pluginMarketError = "";
+const PLUGIN_MARKET_PAGE_SIZE = 30;
+
+async function loadPluginMarketStatus(): Promise<void> {
+  try {
+    pluginMarketStatus = await invoke<PluginMarketStatus>("plugin_market_status");
+  } catch (err) {
+    pluginMarketStatus = { cached: false, total: 0, updated: "", bytes: 0, fetched_at_ms: 0 };
+    pluginMarketError = String(err);
+  }
+  rerenderPreservingScroll();
+}
+
+async function refreshPluginMarketIndex(): Promise<void> {
+  if (pluginMarketRefreshing) return;
+  pluginMarketRefreshing = true;
+  pluginMarketError = "";
+  rerenderPreservingScroll();
+  try {
+    pluginMarketStatus = await invoke<PluginMarketStatus>("plugin_market_refresh");
+    pluginMarketCategories = await invoke<PluginMarketCategory[]>("plugin_market_categories");
+    pluginMarketOffset = 0;
+    await queryPluginMarket();
+  } catch (err) {
+    pluginMarketError = String(err);
+  } finally {
+    pluginMarketRefreshing = false;
+    rerenderPreservingScroll();
+  }
+}
+
+async function queryPluginMarket(): Promise<void> {
+  if (!pluginMarketStatus?.cached) return;
+  pluginMarketLoading = true;
+  pluginMarketError = "";
+  rerenderPreservingScroll();
+  try {
+    const page = await invoke<PluginMarketPage>("plugin_market_query", {
+      query: pluginMarketQuery,
+      category: pluginMarketCategory,
+      sort: pluginMarketSort,
+      offset: pluginMarketOffset,
+      limit: PLUGIN_MARKET_PAGE_SIZE,
+    });
+    pluginMarketItems = page.items;
+    pluginMarketTotal = page.total_matched;
+  } catch (err) {
+    pluginMarketError = String(err);
+    pluginMarketItems = [];
+    pluginMarketTotal = 0;
+  } finally {
+    pluginMarketLoading = false;
+    rerenderPreservingScroll();
+  }
+}
+
+async function ensurePluginMarketReady(): Promise<void> {
+  if (pluginMarketStatus === null) {
+    await loadPluginMarketStatus();
+  }
+  if (pluginMarketStatus?.cached && pluginMarketCategories.length === 0) {
+    try {
+      pluginMarketCategories = await invoke<PluginMarketCategory[]>("plugin_market_categories");
+    } catch {
+      /* 分类拿不到不影响主列表 */
+    }
+    await queryPluginMarket();
+  }
+}
+
+function renderPluginMarketView(): string {
+  const status = pluginMarketStatus;
+  if (!status) {
+    return `<div class="wx-list-scroll"><div class="wx-plugin-loading">${tHtml("正在读取市场状态…")}</div></div>`;
+  }
+  if (!status.cached) {
+    return `
+      <div class="wx-list-scroll">
+        <div class="wx-market-intro">
+          <div class="wx-market-intro-title">${tHtml("插件市场")}</div>
+          <p class="wx-market-intro-desc">${tHtml("社区索引收录 {0}+ 个插件，按热度排序，可直接安装到当前 profile。首次使用需要下载索引（约 22 MB）。", "15000")}</p>
+          <button class="wx-plugin-mini-btn primary" data-dsh-action="market-refresh" ${pluginMarketRefreshing ? "disabled" : ""} type="button">${pluginMarketRefreshing ? t("下载中…") : t("下载索引")}</button>
+        </div>
+        ${pluginMarketError ? `<div class="wx-plugin-empty">${escapeHtml(pluginMarketError)}</div>` : ""}
+      </div>`;
+  }
+
+  const cats = pluginMarketCategories;
+  const catChips = [
+    `<button class="wx-chat-filter-pill ${pluginMarketCategory === "all" ? "active" : ""}" data-market-cat="all" type="button">${tHtml("全部")}</button>`,
+    ...cats.map(
+      (c) =>
+        `<button class="wx-chat-filter-pill ${pluginMarketCategory === c.id ? "active" : ""}" data-market-cat="${escapeHtml(c.id)}" type="button">${escapeHtml(c.label)} <b>${c.count}</b></button>`
+    ),
+  ].join("");
+
+  const rows = pluginMarketItems.length
+    ? pluginMarketItems
+        .map((it) => {
+          const installable = Boolean(it.install);
+          return `
+        <div class="wx-market-row">
+          <div class="wx-market-row-main">
+            <div class="wx-market-row-title">
+              <span class="wx-plugin-name">${escapeHtml(it.name)}</span>
+              ${it.version ? `<span class="wx-plugin-spec">v${escapeHtml(it.version)}</span>` : ""}
+              ${it.stars ? `<span class="wx-market-stat">★ ${it.stars}</span>` : ""}
+              ${it.downloads ? `<span class="wx-market-stat">↓ ${it.downloads}</span>` : ""}
+            </div>
+            <div class="wx-market-row-desc">${escapeHtml(it.description)}</div>
+            <div class="wx-market-row-meta">${escapeHtml(it.owner)}${it.npm ? ` · ${escapeHtml(it.npm)}` : ""}</div>
+          </div>
+          <button class="wx-plugin-mini-btn" data-dsh-action="market-install" data-market-pkg="${escapeHtml(it.install)}" data-market-name="${escapeHtml(it.name)}" ${!installable || dshPluginBusy || dshPluginProfile === "desktop" ? "disabled" : ""} type="button">${dshPluginBusy ? t("处理中…") : tHtml("安装")}</button>
+        </div>`;
+        })
+        .join("")
+    : `<div class="wx-plugin-empty">${pluginMarketLoading ? t("查询中…") : t("没有匹配的插件")}</div>`;
+
+  const shown = pluginMarketOffset + pluginMarketItems.length;
+  return `
+    <div class="wx-list-scroll">
+      <div class="wx-plugin-meta">
+        <span class="wx-plugin-meta-dot ok"></span>
+        ${tHtml("市场 {0} 个 · 索引 {1} · {2}", pluginMarketTotal, status.updated || "?", formatBytes(status.bytes))}
+        <button class="wx-plugin-mini-btn" data-dsh-action="market-refresh" ${pluginMarketRefreshing ? "disabled" : ""} type="button">${pluginMarketRefreshing ? t("更新中…") : t("更新索引")}</button>
+      </div>
+      <div class="wx-market-search-row">
+        <input id="plugin-market-search" class="wx-plugin-input" type="text" placeholder="${tHtml("搜索插件名 / 作者 / 描述")}" value="${escapeHtml(pluginMarketQuery)}" autocomplete="off" />
+        <select id="plugin-market-sort" class="wx-plugin-input wx-market-sort">
+          <option value="stars" ${pluginMarketSort === "stars" ? "selected" : ""}>${tHtml("按星标")}</option>
+          <option value="downloads" ${pluginMarketSort === "downloads" ? "selected" : ""}>${tHtml("按下载")}</option>
+          <option value="name" ${pluginMarketSort === "name" ? "selected" : ""}>${tHtml("按名称")}</option>
+        </select>
+      </div>
+      <div class="wx-chat-filter-bar wx-market-cats">${catChips}</div>
+      <div class="wx-market-list">${rows}</div>
+      ${
+        pluginMarketTotal > shown
+          ? `<div class="wx-plugin-more"><button class="wx-plugin-mini-btn" data-dsh-action="market-more" ${pluginMarketLoading ? "disabled" : ""} type="button">${tHtml("加载更多（{0}/{1}）", shown, pluginMarketTotal)}</button></div>`
+          : ""
+      }
+      ${pluginMarketError ? `<div class="wx-plugin-empty">${escapeHtml(pluginMarketError)}</div>` : ""}
+    </div>
+  `;
+}
+
+async function installMarketPlugin(pkg: string, name: string): Promise<void> {
+  if (!pkg || dshPluginBusy) return;
+  dshPluginBusy = true;
+  dshPluginLog.unshift({ text: t("市场安装 {0} → {1}", name, dshPluginProfile) });
+  rerenderPreservingScroll();
+  try {
+    const out = await invoke<string>("dsh_plugin_run", {
+      profile: dshPluginProfile,
+      args: ["add", pkg],
+    });
+    if (out.trim()) dshPluginLog.unshift({ text: out.trim() });
+  } catch (err) {
+    const errorText = String(err);
+    dshPluginLog.unshift(
+      makeDshPluginFailureEntry(dshPluginProfile, ["add", pkg], errorText, `! ${name}：${errorText.split(/\r?\n/)[0]}`)
+    );
+  } finally {
+    dshPluginBusy = false;
+    await refreshDshPlugins();
+  }
+}
+
+function renderDshPluginViewSwitch(): string {
+  return `<div class="wx-plugin-view-switch">
+    <button class="wx-plugin-view-tab ${pluginMarketView === "installed" ? "active" : ""}" data-dsh-view="installed" type="button">${tHtml("已装")}</button>
+    <button class="wx-plugin-view-tab ${pluginMarketView === "market" ? "active" : ""}" data-dsh-view="market" type="button">${tHtml("插件市场")}</button>
+  </div>`;
+}
+
 function renderDesktopPluginsTab(): string {
+  if (pluginMarketView === "market") {
+    ensurePluginMarketReady();
+    return renderDshPluginViewSwitch() + renderPluginMarketView();
+  }
   if (!dshPluginsStatus) {
     ensureDshPluginsLoaded();
     return `<div class="wx-list-scroll"><div class="wx-plugin-loading">${tHtml("正在读取 DSH 插件清单…")}</div></div>`;
@@ -4002,7 +4234,7 @@ function renderDesktopPluginsTab(): string {
         .join("")}${hiddenSyncCount ? `<div class="wx-plugin-more">${tHtml("还有 {0} 个", hiddenSyncCount)}</div>` : ""}`
     : `<div class="wx-plugin-empty">${tHtml("{0} 的插件已全部同步", sourceProfile)}</div>`;
 
-  return `
+  return renderDshPluginViewSwitch() + `
     <div class="wx-list-scroll">
       <div class="wx-plugin-meta">
         <span class="wx-plugin-meta-dot ${runtime.ok ? "ok" : "bad"}"></span>
@@ -4216,11 +4448,22 @@ async function openDshWeb(): Promise<void> {
   if (!url) return;
   dshWebError = "";
   try {
-    await invoke<void>("open_external_url", { url });
+    await invoke<void>("show_dsh_web_stage", { url });
+    dshWebStageOpen = true;
   } catch (err) {
     dshWebError = String(err);
-    rerenderPreservingScroll();
   }
+  rerenderPreservingScroll();
+}
+
+async function closeDshWebStage(): Promise<void> {
+  try {
+    await invoke<void>("hide_dsh_web_stage");
+  } catch {
+    /* 已关闭时忽略 */
+  }
+  dshWebStageOpen = false;
+  rerenderPreservingScroll();
 }
 
 function renderDshWebCard(): string {
@@ -4257,7 +4500,8 @@ function renderDshWebCard(): string {
         <button class="wx-plugin-mini-btn" data-dshweb-action="copy" data-dshweb-copy="url" type="button" ${!fullUrl || dshWebStopping ? "disabled" : ""}>${tHtml("复制")}</button>
       </div>
       <div class="wx-dshweb-actions">
-        <button class="wx-plugin-mini-btn primary" data-dshweb-action="open" type="button" ${!fullUrl || dshWebStopping ? "disabled" : ""}>${tHtml("在浏览器打开")}</button>
+        <button class="wx-plugin-mini-btn primary" data-dshweb-action="open" type="button" ${!fullUrl || dshWebStopping ? "disabled" : ""}>${dshWebStageOpen ? tHtml("重新打开界面") : tHtml("打开界面")}</button>
+        <button class="wx-plugin-mini-btn" data-dshweb-action="close" type="button" ${!dshWebStageOpen ? "disabled" : ""}>${tHtml("收起界面")}</button>
         <button class="wx-plugin-mini-btn danger" data-dshweb-action="stop" type="button" ${dshWebStopping ? "disabled" : ""}>${dshWebStopping ? tHtml("停止中…") : tHtml("停止")}</button>
       </div>
       ${errorHtml}
@@ -5723,6 +5967,9 @@ async function runCheckForUpdates(silent: boolean): Promise<void> {
 }
 
 async function maybeAutoCheckForUpdates(): Promise<void> {
+  // 更新入口已移除：不再自动检查（避免启动时多余网络请求）
+  return;
+  // eslint-disable-next-line no-unreachable
   if (updateState.checking || updateState.installing) return;
   const now = Date.now();
   if (updateState.lastCheckedAt === 0) {
@@ -9331,7 +9578,6 @@ function renderMobileContactsTab(state: ManagerSnapshot): string {
 }
 
 function renderMobileMeTab(state: ManagerSnapshot): string {
-  const hasUpdate = Boolean(updateState.result?.hasUpdate);
   const supportsPool = supportsAccountProxy(state.platform);
   const poolCount = (state.proxyPools ?? []).length;
   const extCount = (state.externalAgents ?? []).length;
@@ -9457,30 +9703,6 @@ function renderMobileMeTab(state: ManagerSnapshot): string {
               <span class="me-cell-label">${tHtml("外观主题")}</span>
             </span>
             <span class="me-cell-val">${themeLabel(themeMode)}</span>
-            <span class="me-cell-arrow">›</span>
-          </button>
-          <button id="check-update-btn" class="me-cell" type="button">
-            <span class="me-cell-icon">${ICON_UPDATE}</span>
-            <span class="me-cell-main">
-              <span class="me-cell-label">${tHtml("检查更新")}</span>
-            </span>
-            ${hasUpdate ? `<span class="me-update-badge">v${escapeHtml(updateState.result!.latestVersion)}</span>` : ""}
-            <span class="me-cell-arrow">›</span>
-          </button>
-          <button id="community-btn" class="me-cell" type="button">
-            <span class="me-cell-icon">${ICON_COMMUNITY}</span>
-            <span class="me-cell-main">
-              <span class="me-cell-label">${tHtml("AI 交流群")}</span>
-              <span class="me-cell-sub">${tHtml("QQ 群 1134249277 · 微信群 · Telegram 群")}</span>
-            </span>
-            <span class="me-cell-arrow">›</span>
-          </button>
-          <button id="sponsor-btn" class="me-cell" type="button">
-            <span class="me-cell-icon">${ICON_SPONSOR}</span>
-            <span class="me-cell-main">
-              <span class="me-cell-label">${tHtml("Token 赞助")}</span>
-              <span class="me-cell-sub">${tHtml("微信支付 · 支付宝 · 币安支付")}</span>
-            </span>
             <span class="me-cell-arrow">›</span>
           </button>
         </div>
@@ -12379,6 +12601,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
       if (!next || desktopTab === next) return;
       desktopTab = next;
       desktopQuickMenuOpen = false;
+      if (next !== "plugins" && dshWebStageOpen) void closeDshWebStage();
       syncDesktopStageVisibility();
       if (next === "plugins" && !dshPluginsLoaded) void refreshDshPlugins();
       if (next === "plugins") ensureDshWebStatusLoaded();

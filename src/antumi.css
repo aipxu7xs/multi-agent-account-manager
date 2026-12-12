@@ -1574,3 +1574,124 @@ button.ext-dsh-plugin-row:focus-visible {
   line-height: 1.5;
   word-break: break-word;
 }
+
+/* ---------- 10. 插件市场 ---------- */
+.wx-plugin-view-switch {
+  display: flex;
+  gap: 4px;
+  padding: 8px 10px 6px;
+  border-bottom: 1px solid var(--border);
+  background: var(--bg);
+  flex: 0 0 auto;
+}
+
+.wx-plugin-view-tab {
+  height: 26px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: var(--r-sm);
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background 0.12s ease, color 0.12s ease;
+}
+
+.wx-plugin-view-tab:hover { background: var(--fill); color: var(--text); }
+.wx-plugin-view-tab.active { background: var(--accent-bg); color: var(--accent); }
+
+.wx-market-intro {
+  padding: 18px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.wx-market-intro-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.wx-market-intro-desc {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--text-muted);
+}
+
+.wx-market-search-row {
+  display: flex;
+  gap: 6px;
+  padding: 8px 10px 4px;
+}
+
+.wx-market-search-row .wx-plugin-input { height: 28px; font-size: 12px; }
+
+.wx-market-sort {
+  flex: 0 0 96px;
+  padding: 0 6px;
+}
+
+.wx-market-cats {
+  border-bottom: 1px solid var(--border);
+  padding: 6px 10px 8px;
+}
+
+.wx-market-cats .wx-chat-filter-pill b {
+  margin-left: 2px;
+  font-weight: 600;
+  opacity: 0.7;
+}
+
+.wx-market-list {
+  display: flex;
+  flex-direction: column;
+  padding: 4px 6px 12px;
+}
+
+.wx-market-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 9px 10px;
+  border-radius: var(--r-base);
+  transition: background 0.12s ease;
+}
+
+.wx-market-row:hover { background: var(--fill); }
+
+.wx-market-row-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+
+.wx-market-row-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.wx-market-stat {
+  font-size: 10.5px;
+  color: var(--text-faint);
+  font-variant-numeric: tabular-nums;
+}
+
+.wx-market-row-desc {
+  font-size: 11.5px;
+  line-height: 1.5;
+  color: var(--text-muted);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.wx-market-row-meta {
+  font-size: 10.5px;
+  color: var(--text-faint);
+}
+
+.wx-market-row .wx-plugin-mini-btn { margin-top: 2px; flex: 0 0 auto; }
+.wx-plugin-mini-btn.primary { background: var(--accent); color: var(--accent-text); }
+.wx-plugin-mini-btn.primary:hover:not(:disabled) { background: var(--accent); opacity: 0.9; color: var(--accent-text); }

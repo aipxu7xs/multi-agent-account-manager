@@ -32,6 +32,56 @@ pub fn current_platform_name() -> &'static str {
 }
 
 #[cfg(desktop)]
+/// 用隔离的 Chromium 用户目录打开登录页。
+///
+/// 默认浏览器共享同一份 Cookie 存储：登录第二个账号会顶掉第一个。
+/// 每个账号给一份独立的 `--user-data-dir`，两边互不影响。
+/// 找不到 Chromium 系浏览器时返回 Err，调用方退回系统默认浏览器。
+#[cfg(target_os = "macos")]
+pub fn open_isolated_browser(url: &str, profile_key: &str) -> Result<(), String> {
+  const APPS: &[(&str, &str)] = &[
+    ("/Applications/Google Chrome.app", "Google Chrome"),
+    ("/Applications/Microsoft Edge.app", "Microsoft Edge"),
+    ("/Applications/Brave Browser.app", "Brave Browser"),
+    ("/Applications/Chromium.app", "Chromium"),
+  ];
+  let Some((_, app_name)) = APPS.iter().find(|(path, _)| std::path::Path::new(path).exists()) else {
+    return Err("未找到 Chromium 系浏览器".to_string());
+  };
+  let safe_key: String = profile_key
+    .chars()
+    .map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '_' { c } else { '_' })
+    .collect();
+  let dir = std::env::var("HOME")
+    .map(std::path::PathBuf::from)
+    .unwrap_or_else(|_| std::path::PathBuf::from("/tmp"))
+    .join("Library/Application Support/com.ldjx.accountmanager/browser-profiles")
+    .join(if safe_key.is_empty() { "default".to_string() } else { safe_key });
+  let _ = std::fs::create_dir_all(&dir);
+  let out = std::process::Command::new("/usr/bin/open")
+    .arg("-na")
+    .arg(app_name)
+    .arg("--args")
+    .arg(format!("--user-data-dir={}", dir.display()))
+    .arg("--no-first-run")
+    .arg("--no-default-browser-check")
+    .arg(url)
+    .output();
+  match out {
+    Ok(o) if o.status.success() => Ok(()),
+    Ok(o) => Err(format!(
+      "启动隔离浏览器失败: {}",
+      String::from_utf8_lossy(&o.stderr).trim()
+    )),
+    Err(err) => Err(format!("启动隔离浏览器失败: {err}")),
+  }
+}
+
+#[cfg(not(target_os = "macos"))]
+pub fn open_isolated_browser(_url: &str, _profile_key: &str) -> Result<(), String> {
+  Err("当前平台不支持隔离浏览器".to_string())
+}
+
 pub fn open_external_browser(url: &str) -> Result<(), String> {
   let clean = url.trim();
   if clean.is_empty() {

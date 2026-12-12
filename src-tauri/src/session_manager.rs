@@ -10993,10 +10993,29 @@ impl SessionManager {
         });
       }
       #[cfg(desktop)]
-      let open_res = tokio::task::spawn_blocking(move || platform::open_external_browser(&auth_url))
+      let open_res = {
+        // 优先用隔离用户目录打开：多个 Cue 账号共用一个默认浏览器时，
+        // 后登录的会顶掉先登录的 Cookie。每个账号一份独立 profile 即可并存。
+        let url_for_iso = auth_url.clone();
+        let key = uuid.clone();
+        let iso = tokio::task::spawn_blocking(move || {
+          platform::open_isolated_browser(&url_for_iso, &key)
+        })
         .await
-        .map_err(|err| format!("拉起系统浏览器失败: {err}"))
+        .map_err(|err| format!("拉起隔离浏览器失败: {err}"))
         .and_then(|r| r);
+        match iso {
+          Ok(()) => Ok(()),
+          Err(_) => {
+            // 没有 Chromium 系浏览器时退回系统默认浏览器
+            let url_fallback = auth_url.clone();
+            tokio::task::spawn_blocking(move || platform::open_external_browser(&url_fallback))
+              .await
+              .map_err(|err| format!("拉起系统浏览器失败: {err}"))
+              .and_then(|r| r)
+          }
+        }
+      };
       #[cfg(target_os = "android")]
       let open_res = platform::mobile::open_auth_tab(app, &auth_url).await;
       if let Err(err) = open_res {
@@ -20615,6 +20634,94 @@ impl SessionManager {
       self.emit_snapshot(app, &snap);
     }
     Ok(snap)
+  }
+
+  /// 在舞台区域显示内嵌的 DSH Web UI（复用子 webview，不跳系统浏览器）。
+  pub async fn show_dsh_web_stage(&self, app: &AppHandle, url: String) -> Result<(), String> {
+    #[cfg(not(desktop))]
+    {
+      let _ = (app, url);
+      return Err("当前平台不支持内嵌视图".to_string());
+    }
+    #[cfg(desktop)]
+    {
+      const LABEL: &str = "dsh-web-stage";
+      let locked = self.inner.lock().await;
+      let rect = Self::dsh_web_stage_rect(app, &locked)
+        .ok_or_else(|| "无法计算舞台区域".to_string())?;
+      drop(locked);
+
+      let position = tauri::PhysicalPosition::new(rect.0, rect.1);
+      let size = tauri::PhysicalSize::new(rect.2, rect.3);
+
+      if let Some(wv) = app.get_webview(LABEL) {
+        let _ = wv.set_bounds(tauri::Rect {
+          position: position.into(),
+          size: size.into(),
+        });
+        let _ = wv.navigate(url.parse().map_err(|e| format!("无效地址: {e}"))?);
+        let _ = wv.show();
+        return Ok(());
+      }
+
+      let window = app.get_window("main").ok_or_else(|| "主窗口不存在".to_string())?;
+      let parsed = url.parse().map_err(|e| format!("无效地址: {e}"))?;
+      let builder = tauri::webview::WebviewBuilder::new(LABEL, tauri::WebviewUrl::External(parsed))
+        .focused(true);
+      let wv = window
+        .add_child(builder, position, size)
+        .map_err(|e| format!("创建内嵌视图失败: {e}"))?;
+      let _ = wv.show();
+      Ok(())
+    }
+  }
+
+  /// 隐藏内嵌的 DSH Web UI（保留实例，下次显示不重新加载）。
+  pub async fn hide_dsh_web_stage(&self, app: &AppHandle) -> Result<(), String> {
+    #[cfg(not(desktop))]
+    {
+      let _ = app;
+      Ok(())
+    }
+    #[cfg(desktop)]
+    {
+      if let Some(wv) = app.get_webview("dsh-web-stage") {
+        let _ = wv.hide();
+      }
+      Ok(())
+    }
+  }
+
+  /// 计算舞台区域物理像素矩形 (x, y, w, h)。
+  #[cfg(desktop)]
+  fn dsh_web_stage_rect(
+    app: &AppHandle,
+    locked: &InnerState,
+  ) -> Option<(i32, i32, u32, u32)> {
+    let main_win = app.get_window("main")?;
+    let phys_size = main_win.inner_size().ok()?;
+    let scale = main_win.scale_factor().ok()?;
+    let (win_w, win_h) = (
+      (phys_size.width as f64) / scale,
+      (phys_size.height as f64) / scale,
+    );
+    let zoom_x = locked.desktop_css_zoom_x.clamp(0.5, 3.0);
+    let zoom_y = locked.desktop_css_zoom_y.clamp(0.5, 3.0);
+    let left_pane_w = (locked.desktop_left_pane_width * zoom_x).clamp(0.0, (win_w - 240.0).max(0.0));
+    let top_offset_w = (locked.desktop_top_offset * zoom_y).clamp(0.0, (win_h - 120.0).max(0.0));
+    let left_phys = ((left_pane_w * scale).round().max(0.0) as u32).min(phys_size.width);
+    let top_phys = ((top_offset_w * scale).round().max(0.0) as u32).min(phys_size.height);
+    let statusbar_phys = ((DESKTOP_STATUSBAR_HEIGHT * zoom_y * scale).round().max(0.0) as u32)
+      .min(phys_size.height.saturating_sub(top_phys));
+    let right_phys = phys_size.width.saturating_sub(left_phys);
+    let height_phys = phys_size
+      .height
+      .saturating_sub(top_phys)
+      .saturating_sub(statusbar_phys);
+    if right_phys < 2 || height_phys < 2 {
+      return None;
+    }
+    Some((left_phys as i32, top_phys as i32, right_phys, height_phys))
   }
 
   pub async fn set_desktop_stage_hidden(

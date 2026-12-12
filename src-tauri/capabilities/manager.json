@@ -157,6 +157,12 @@
     "allow-dsh-web-start",
     "allow-dsh-web-stop",
     "allow-dsh-web-status",
-    "allow-probe-local-cli-agents"
+    "allow-probe-local-cli-agents",
+    "allow-plugin-market-status",
+    "allow-plugin-market-refresh",
+    "allow-plugin-market-query",
+    "allow-plugin-market-categories",
+    "allow-show-dsh-web-stage",
+    "allow-hide-dsh-web-stage"
   ]
 }

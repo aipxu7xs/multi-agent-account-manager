@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-plugin-market-status"
+description = "Enables the plugin_market_status command without any pre-configured scope."
+commands.allow = ["plugin_market_status"]
+
+[[permission]]
+identifier = "deny-plugin-market-status"
+description = "Denies the plugin_market_status command without any pre-configured scope."
+commands.deny = ["plugin_market_status"]

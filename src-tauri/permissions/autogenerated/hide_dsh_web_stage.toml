@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-hide-dsh-web-stage"
+description = "Enables the hide_dsh_web_stage command without any pre-configured scope."
+commands.allow = ["hide_dsh_web_stage"]
+
+[[permission]]
+identifier = "deny-hide-dsh-web-stage"
+description = "Denies the hide_dsh_web_stage command without any pre-configured scope."
+commands.deny = ["hide_dsh_web_stage"]

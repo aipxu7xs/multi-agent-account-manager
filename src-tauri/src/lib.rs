@@ -1,6 +1,7 @@
 #[cfg(desktop)]
 mod browser_bridge;
 mod dsh_plugins;
+mod plugin_market;
 mod dsh_web;
 mod group_orchestrator;
 mod group_transport;
@@ -776,6 +777,23 @@ async fn set_desktop_drawer_open(
   open: bool,
 ) -> Result<(), String> {
   mgr.set_desktop_drawer_open(&app, open).await
+}
+
+#[tauri::command]
+async fn show_dsh_web_stage(
+  app: AppHandle,
+  mgr: State<'_, Arc<SessionManager>>,
+  url: String,
+) -> Result<(), String> {
+  mgr.show_dsh_web_stage(&app, url).await
+}
+
+#[tauri::command]
+async fn hide_dsh_web_stage(
+  app: AppHandle,
+  mgr: State<'_, Arc<SessionManager>>,
+) -> Result<(), String> {
+  mgr.hide_dsh_web_stage(&app).await
 }
 
 #[tauri::command]
@@ -2658,6 +2676,10 @@ pub fn run() {
     .invoke_handler(tauri::generate_handler![
       dsh_plugins::dsh_plugins_status,
       dsh_plugins::dsh_plugin_run,
+      plugin_market::plugin_market_status,
+      plugin_market::plugin_market_refresh,
+      plugin_market::plugin_market_query,
+      plugin_market::plugin_market_categories,
       dsh_plugins::list_dsh_connect_plugins,
       dsh_web::dsh_web_start,
       dsh_web::dsh_web_stop,
@@ -2725,6 +2747,8 @@ pub fn run() {
       set_ui_zoom,
       set_desktop_drawer_open,
       set_desktop_stage_hidden,
+      show_dsh_web_stage,
+      hide_dsh_web_stage,
       set_desktop_left_pane_width,
       set_app_theme,
       set_app_language,
