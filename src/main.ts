@@ -12715,26 +12715,7 @@ function scheduleSnapshotRender(): void {
   });
 }
 
-/// 临时性能探针：记录每次 render 的耗时与产生的 DOM 节点数，
-/// 浮层显示在左下角，方便截图读数。定位到具体瓶颈后可移除。
-const __renderProbe = { ms: 0, nodes: 0, at: 0, count: 0, burst: 0, burstAt: 0 };
-
-function __paintRenderProbe(): void {
-  let el = document.querySelector<HTMLElement>("#render-probe");
-  if (!el) {
-    el = document.createElement("div");
-    el.id = "render-probe";
-    el.style.cssText =
-      "position:fixed;left:8px;bottom:8px;z-index:99999;padding:2px 6px;border-radius:4px;" +
-      "background:rgba(0,0,0,.72);color:#8f8;font:11px/1.4 ui-monospace,monospace;pointer-events:none;";
-    document.body.appendChild(el);
-  }
-  __renderProbe.at = Date.now();
-  el.textContent = `#${__renderProbe.count} ${__renderProbe.ms.toFixed(1)}ms · dom ${__renderProbe.nodes} · burst ${__renderProbe.burst}`;
-}
-
 function render(): void {
-  const __renderT0 = performance.now();
   const root = document.querySelector<HTMLElement>("#app");
   if (!root || !snapshot) return;
   const sameModal = modal.kind !== "none" && modal.kind === lastRenderedModalKind;
@@ -12903,15 +12884,6 @@ function render(): void {
     }
   }
   restoreScrollPosition();
-  __renderProbe.ms = performance.now() - __renderT0;
-  __renderProbe.nodes = root.querySelectorAll("*").length;
-  // 统计「同一波」有多少次 render：距上次超过 400ms 视为新的一波。
-  const __now = performance.now();
-  __renderProbe.count += 1;
-  if (__now - __renderProbe.burstAt > 400) __renderProbe.burst = 0;
-  __renderProbe.burstAt = __now;
-  __renderProbe.burst += 1;
-  __paintRenderProbe();
   lastRenderedModalKind = modal.kind;
   shouldAnimateModal = false;
   if (
