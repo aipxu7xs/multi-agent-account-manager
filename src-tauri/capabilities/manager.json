@@ -27,6 +27,7 @@
     "allow-copy-account-cookie",
     "allow-import-account-cookies",
     "allow-start-cue-browser-login",
+    "allow-cue-login-browser-options",
     "allow-import-cue-token-or-cookies",
     "allow-refresh-cue-account-status",
     "allow-sync-cue-agents",

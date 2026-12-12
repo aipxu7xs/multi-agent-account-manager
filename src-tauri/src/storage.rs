@@ -207,6 +207,11 @@ fn default_ui_zoom_percent() -> u16 {
   100
 }
 
+/// Cue 登录方式默认值：保持 0.9.9 以来的「隔离实例 + Google Chrome」，不让老用户行为突变。
+fn default_cue_login_mode() -> String {
+  crate::platform::DEFAULT_CUE_LOGIN_MODE.to_string()
+}
+
 fn default_reply_sound_volume() -> u8 {
   85
 }
@@ -370,6 +375,9 @@ pub struct AppSettings {
   pub global_shortcut: String,
   #[serde(default = "default_ui_zoom_percent")]
   pub ui_zoom_percent: u16,
+  /// Cue 登录用哪种方式打开登录页。默认保持现状（隔离实例）。
+  #[serde(default = "default_cue_login_mode")]
+  pub cue_login_mode: String,
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub download_directory: Option<PathBuf>,
   #[serde(default)]
@@ -418,6 +426,7 @@ impl Default for AppSettings {
       minimize_to_tray: true,
       global_shortcut: default_global_shortcut(),
       ui_zoom_percent: default_ui_zoom_percent(),
+      cue_login_mode: default_cue_login_mode(),
       download_directory: None,
       auto_approve: false,
       isolate_same_proxy_keep_alive: false,
@@ -1576,6 +1585,18 @@ fn migrate_from_value(root: Value) -> Result<(AccountsStoreFile, bool), String> 
     {
       settings.ai_note_access_enabled = ai_notes;
     }
+    // Cue 登录方式：缺失 / 非法值都归一化成默认（隔离实例），不 panic。
+    if let Some(mode) = settings_obj
+      .get("cueLoginMode")
+      .or_else(|| settings_obj.get("cue_login_mode"))
+      .and_then(|v| v.as_str())
+    {
+      let normalized = crate::platform::normalize_cue_login_mode(mode);
+      if normalized != mode {
+        dirty = true;
+      }
+      settings.cue_login_mode = normalized;
+    }
     if let Some(relay_val) = settings_obj
       .get("relayProxy")
       .or_else(|| settings_obj.get("relay_proxy"))
@@ -2615,6 +2636,46 @@ mod tests {
     assert_eq!(store.accounts[3].proxy_url, None);
     assert!(store.settings.minimize_to_tray);
     assert!(!store.settings.global_shortcut.is_empty());
+  }
+
+  #[test]
+  fn app_settings_cue_login_mode_defaults_to_isolated_chrome() {
+    let parsed: super::AppSettings = serde_json::from_value(json!({})).expect("空对象应能反序列化");
+    assert_eq!(parsed.cue_login_mode, "isolated:Google Chrome");
+    let explicit: super::AppSettings =
+      serde_json::from_value(json!({ "cueLoginMode": "browser:Safari" })).expect("应能反序列化");
+    assert_eq!(explicit.cue_login_mode, "browser:Safari");
+  }
+
+  #[test]
+  fn migrate_cue_login_mode_normalizes_missing_and_illegal_values() {
+    let (missing, _) = migrate_from_value(json!({ "version": 2, "accounts": [] }))
+      .expect("缺 settings 应能迁移");
+    assert_eq!(missing.settings.cue_login_mode, "isolated:Google Chrome");
+
+    let (illegal, _) = migrate_from_value(json!({
+      "version": 2,
+      "accounts": [],
+      "settings": { "cue_login_mode": "chrome-please" }
+    }))
+    .expect("非法值不应导致迁移失败");
+    assert_eq!(illegal.settings.cue_login_mode, "isolated:Google Chrome");
+
+    let (reserved, _) = migrate_from_value(json!({
+      "version": 2,
+      "accounts": [],
+      "settings": { "cueLoginMode": "in_app" }
+    }))
+    .expect("预留值不应导致迁移失败");
+    assert_eq!(reserved.settings.cue_login_mode, "in_app");
+
+    let (kept, _) = migrate_from_value(json!({
+      "version": 2,
+      "accounts": [],
+      "settings": { "cueLoginMode": " isolated:Microsoft Edge " }
+    }))
+    .expect("合法值应能迁移");
+    assert_eq!(kept.settings.cue_login_mode, "isolated:Microsoft Edge");
   }
 
   #[test]

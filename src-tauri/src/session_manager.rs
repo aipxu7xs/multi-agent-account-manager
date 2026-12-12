@@ -10428,6 +10428,63 @@ impl SessionManager {
     crate::protocol_cue::clear_cue_session_token(profile_dir)
   }
 
+  /// 从落盘 token 里读 Cue 的 `user_id`（不验证签名，只用于重复身份比对）。
+  fn cue_user_id_from_token(token: &str) -> Option<String> {
+    let payload = crate::protocol_dot::decode_jwt_payload(token)?;
+    payload
+      .get("user_id")
+      .or_else(|| payload.get("userId"))
+      .and_then(|v| v.as_str())
+      .map(str::trim)
+      .filter(|s| !s.is_empty())
+      .map(str::to_string)
+  }
+
+  /// 找出另一个已经登录、且 Cue 用户相同的账号，返回它的显示名。
+  ///
+  /// 只比对**已落盘 token** 的账号：没有落盘 token 的老账号无法判断，直接跳过，
+  /// 不做「按别名猜」这类不可靠推断。
+  async fn find_cue_account_with_same_user(
+    &self,
+    current_uuid: &str,
+    user_id: &str,
+  ) -> Option<String> {
+    let target = user_id.trim();
+    if target.is_empty() {
+      return None;
+    }
+    let candidates: Vec<(String, String, std::path::PathBuf)> = {
+      let locked = self.inner.lock().await;
+      locked
+        .store
+        .accounts
+        .iter()
+        .filter(|a| a.provider_id.is_cue() && a.uuid != current_uuid)
+        .map(|a| {
+          (
+            a.uuid.clone(),
+            a.alias.clone(),
+            locked.app_data_dir.join("profiles").join(&a.uuid),
+          )
+        })
+        .collect()
+    };
+    for (uuid, alias, profile_dir) in candidates {
+      let Some(token) = crate::protocol_cue::load_cue_session_token(&profile_dir) else {
+        continue;
+      };
+      if Self::cue_user_id_from_token(&token).as_deref() == Some(target) {
+        let shown = if alias.trim().is_empty() {
+          uuid
+        } else {
+          alias
+        };
+        return Some(shown);
+      }
+    }
+    None
+  }
+
   /// 只有服务端明确判定失效（`*_server_auth` / 401 / 403）才允许删落盘 token；
   /// 本地空读、WebView 探针误判都不得删，否则会把还能用的凭据清掉。
   fn is_server_auth_logout_reason(reason: &str) -> bool {
@@ -10616,6 +10673,13 @@ impl SessionManager {
       );
     }
 
+    // 防呆：Cue 的多个「账号」可能其实登进同一个 Cue 用户（比如都连着同一个 Google 号）。
+    // 那种情况下两边看到的是同一份会话，用户会以为数据串了。这里拿服务端返回的 user_id
+    // 和已有账号比一次，撞了就明确提示，避免反复踩坑。
+    let cue_duplicate_of = self
+      .find_cue_account_with_same_user(&key.uuid, &identity.user_id)
+      .await;
+
     let resolved_id = identity.email.or(identity.name);
     let _ = self
       .apply_detected_metadata(
@@ -10656,7 +10720,12 @@ impl SessionManager {
       #[cfg(desktop)]
       Self::apply_desktop_layout_locked(app, &locked);
       locked.account_page_errors.remove(&key);
-      locked.notice = Some("Cue 登录成功，已接入原生协议通道".to_string());
+      locked.notice = Some(match cue_duplicate_of {
+        Some(other) => format!(
+          "Cue 登录成功，但这是和「{other}」同一个 Cue 用户，两边会看到同一份会话；要独立账号请换一个 Cue 账号登录"
+        ),
+        None => "Cue 登录成功，已接入原生协议通道".to_string(),
+      });
       Self::snapshot_from_locked(&locked)
     };
     #[cfg(mobile)]
@@ -11205,30 +11274,31 @@ impl SessionManager {
       }
       #[cfg(desktop)]
       let open_res = {
-        // 优先用隔离用户目录打开：多个 Cue 账号共用一个默认浏览器时，
-        // 后登录的会顶掉先登录的 Cookie。每个账号一份独立 profile 即可并存。
-        let url_for_iso = auth_url.clone();
+        // 按设置里的 cue_login_mode 打开：默认仍是每账号一份独立 profile
+        // （多个 Cue 账号共用一个默认浏览器时，后登录的会顶掉先登录的 Cookie）。
+        // 用户选的方式不可用时按兜底链降级：用户选择 → 第一个可用 Chromium 隔离实例 → 系统默认。
+        let cue_login_mode = {
+          let locked = self.inner.lock().await;
+          locked.store.settings.cue_login_mode.clone()
+        };
+        let url_open = auth_url.clone();
         let key = uuid.clone();
-        let iso = tokio::task::spawn_blocking(move || {
-          platform::open_isolated_browser(&url_for_iso, &key)
+        tokio::task::spawn_blocking(move || {
+          platform::open_cue_login_page(&url_open, &key, &cue_login_mode)
         })
         .await
-        .map_err(|err| format!("拉起隔离浏览器失败: {err}"))
-        .and_then(|r| r);
-        match iso {
-          Ok(()) => Ok(()),
-          Err(_) => {
-            // 没有 Chromium 系浏览器时退回系统默认浏览器
-            let url_fallback = auth_url.clone();
-            tokio::task::spawn_blocking(move || platform::open_external_browser(&url_fallback))
-              .await
-              .map_err(|err| format!("拉起系统浏览器失败: {err}"))
-              .and_then(|r| r)
-          }
-        }
+        .map_err(|err| format!("拉起浏览器失败: {err}"))
+        .and_then(|r| r)
       };
       #[cfg(target_os = "android")]
       let open_res = platform::mobile::open_auth_tab(app, &auth_url).await;
+      #[cfg(desktop)]
+      let fallback_notice = open_res
+        .as_ref()
+        .ok()
+        .and_then(|report| report.fallback_notice());
+      #[cfg(not(desktop))]
+      let fallback_notice: Option<String> = None;
       if let Err(err) = open_res {
         self.cue_login_state.lock().unwrap().nonces.remove(&nonce);
         return Err(err);
@@ -11236,7 +11306,7 @@ impl SessionManager {
       let snap = {
         let mut locked = self.inner.lock().await;
         locked.cue_browser_waiting_uuid = Some(uuid.clone());
-        locked.notice = None;
+        locked.notice = fallback_notice;
         #[cfg(desktop)]
         Self::apply_desktop_layout_locked(app, &locked);
         Self::snapshot_from_locked(&locked)
@@ -17815,6 +17885,7 @@ impl SessionManager {
     clear_reply_sound_custom: Option<bool>,
     notify_only_when_background: Option<bool>,
     download_directory: Option<String>,
+    cue_login_mode: Option<String>,
   ) -> Result<ManagerSnapshot, String> {
     let shortcut = raw_shortcut.trim().to_string();
     if shortcut.chars().count() > 80 {
@@ -17926,6 +17997,10 @@ impl SessionManager {
       };
       let next_notify_bg_only =
         notify_only_when_background.unwrap_or(previous.notify_only_when_background);
+      let next_cue_login_mode = cue_login_mode
+        .as_deref()
+        .map(platform::normalize_cue_login_mode)
+        .unwrap_or_else(|| platform::normalize_cue_login_mode(&previous.cue_login_mode));
       locked.store.settings.minimize_to_tray = minimize_to_tray;
       locked.store.settings.global_shortcut = shortcut;
       locked.store.settings.auto_approve = next_auto_approve;
@@ -17942,6 +18017,7 @@ impl SessionManager {
       locked.store.settings.reply_sound_custom_name = next_custom_name;
       locked.store.settings.reply_sound_custom_data_url = next_custom_data;
       locked.store.settings.notify_only_when_background = next_notify_bg_only;
+      locked.store.settings.cue_login_mode = next_cue_login_mode;
       #[cfg(desktop)]
       if let Some(directory) = download_directory {
         locked.store.settings.download_directory = directory;

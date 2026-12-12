@@ -324,6 +324,9 @@ type ModalMode =
       replySoundCustomDataUrl: string | null;
       clearReplySoundCustom: boolean;
       notifyOnlyWhenBackground: boolean;
+      cueLoginMode: string;
+      cueLoginOptions?: CueLoginBrowserOption[] | null;
+      cueLoginOptionsError?: string | null;
       bridgeEnabled: boolean;
       bridgePort: number;
       bridgeMaxSteps: number;
@@ -1854,6 +1857,48 @@ function clampUiZoomPercent(v?: number | null): number {
   const raw = Number(v);
   if (!Number.isFinite(raw)) return 100;
   return Math.max(UI_ZOOM_MIN, Math.min(UI_ZOOM_MAX, Math.round(raw)));
+}
+
+/** Cue 登录方式可选项（后端 cue_login_browser_options 返回）。 */
+type CueLoginBrowserOption = {
+  id: string;
+  label: string;
+  detail: string;
+  available: boolean;
+};
+
+const DEFAULT_CUE_LOGIN_MODE = "isolated:Google Chrome";
+
+/** cueLoginMode 是新增设置项，types.ts 里的 AppSettings 尚未声明，这里做窄化读取。 */
+function readCueLoginMode(settings: ManagerSnapshot["settings"] | undefined | null): string {
+  const raw = (settings as (ManagerSnapshot["settings"] & { cueLoginMode?: string }) | undefined)
+    ?.cueLoginMode;
+  const clean = typeof raw === "string" ? raw.trim() : "";
+  return clean || DEFAULT_CUE_LOGIN_MODE;
+}
+
+function cueLoginOptionBrowserName(id: string): string {
+  return id.startsWith("isolated:")
+    ? id.slice("isolated:".length)
+    : id.startsWith("browser:")
+      ? id.slice("browser:".length)
+      : "";
+}
+
+function cueLoginOptionLabel(option: CueLoginBrowserOption): string {
+  const name = cueLoginOptionBrowserName(option.id);
+  if (option.id === "system_default") return t("系统默认浏览器");
+  if (option.id.startsWith("isolated:")) return t("独占实例 · {0}", name);
+  if (option.id.startsWith("browser:")) return t("已开浏览器 · {0}", name);
+  return option.label;
+}
+
+function cueLoginOptionDetail(option: CueLoginBrowserOption): string {
+  const name = cueLoginOptionBrowserName(option.id);
+  if (option.id === "system_default") return t("交给系统决定，通常是当前的默认浏览器");
+  if (option.id.startsWith("isolated:")) return t("每个账号一份独立配置，多账号 Cookie 互不覆盖");
+  if (name === "Safari") return t("不支持独立配置，只能打开新标签页");
+  return t("复用当前已打开的窗口，只新开标签页（不隔离配置）");
 }
 
 function syncAndroidDocumentZoom(zoomPercent: number): void {
@@ -7154,6 +7199,44 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
         </div>
         ${state.globalShortcutError && !modal.error ? `<div class="modal-hint error-hint">${escapeHtml(tBackend(state.globalShortcutError))}</div>` : `<div class="modal-hint">${tHtml("在任意应用中按下快捷键即可显示或隐藏主窗口；托盘菜单可完全退出。")}</div>`}
       </div>
+      ${(() => {
+        const options = modal.cueLoginOptions ?? null;
+        const current = modal.cueLoginMode;
+        const known = options ?? [];
+        const missing = options !== null && !known.some((opt) => opt.id === current);
+        const selected = known.find((opt) => opt.id === current) ?? null;
+        const rows = options === null
+          ? [{ id: current, label: current, detail: "", available: true } as CueLoginBrowserOption]
+          : known;
+        const optionsHtml = rows
+          .map((opt) => {
+            const suffix = opt.available ? "" : t("（未安装）");
+            return `<option value="${escapeHtml(opt.id)}" ${opt.id === current ? "selected" : ""} ${opt.available ? "" : "disabled"}>${escapeHtml(cueLoginOptionLabel(opt) + suffix)}</option>`;
+          })
+          .join("");
+        const missingHtml = missing
+          ? `<option value="${escapeHtml(current)}" selected>${escapeHtml(t("{0}（不可用）", current))}</option>`
+          : "";
+        const hint = modal.cueLoginOptionsError
+          ? `<div class="modal-hint error-hint">${escapeHtml(tBackend(modal.cueLoginOptionsError))}</div>`
+          : options === null
+            ? `<div class="modal-hint">${tHtml("正在读取本机可用的浏览器…")}</div>`
+            : missing
+              ? `<div class="modal-hint">${tHtml("当前选择在本机不可用，已保留原设置（重装浏览器后会自动恢复）。")}</div>`
+              : selected
+                ? `<div class="modal-hint">${escapeHtml(cueLoginOptionDetail(selected))}</div>`
+                : `<div class="modal-hint">${tHtml("独占实例会给每个账号一份独立配置，多账号登录不会互相顶掉 Cookie。")}</div>`;
+        return `
+      <div class="setting-field">
+        <div class="setting-field-head">
+          <label class="modal-desc" for="modal-cue-login-mode-select">${tHtml("Cue 登录方式")}</label>
+        </div>
+        <select id="modal-cue-login-mode-select" class="modal-input setting-select" ${saving ? "disabled" : ""}>
+          ${missingHtml}${optionsHtml}
+        </select>
+        ${hint}
+      </div>`;
+      })()}
       ` : ""}
     `;
 
@@ -14452,6 +14535,9 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
       replySoundCustomDataUrl: state.settings.replySoundCustomDataUrl ?? null,
       clearReplySoundCustom: false,
       notifyOnlyWhenBackground: Boolean(state.settings.notifyOnlyWhenBackground),
+      cueLoginMode: readCueLoginMode(state.settings),
+      cueLoginOptions: null,
+      cueLoginOptionsError: null,
       bridgeEnabled: Boolean(bridgeCfg?.enabled),
       bridgePort: bridgeCfg?.port && bridgeCfg.port >= 1024 ? bridgeCfg.port : 17865,
       bridgeMaxSteps: bridgeCfg?.maxAgentSteps && bridgeCfg.maxAgentSteps >= 1 ? bridgeCfg.maxAgentSteps : 12,
@@ -14469,6 +14555,21 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
     };
     await setModal(openingModal);
     if (!isMobilePlatform(state.platform)) {
+      invoke<CueLoginBrowserOption[]>("cue_login_browser_options")
+        .then((list) => {
+          if (modal === openingModal && modal.kind === "settings") {
+            modal.cueLoginOptions = list;
+            modal.cueLoginOptionsError = null;
+            render();
+          }
+        })
+        .catch((err) => {
+          if (modal === openingModal && modal.kind === "settings") {
+            modal.cueLoginOptions = [];
+            modal.cueLoginOptionsError = String(err);
+            render();
+          }
+        });
       invoke<BrowserBridgeStatus>("get_browser_bridge_status")
         .then((st) => {
           if (modal === openingModal && modal.kind === "settings") {
@@ -17628,6 +17729,11 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
     }
   });
 
+  document.querySelector<HTMLSelectElement>("#modal-cue-login-mode-select")?.addEventListener("change", (ev) => {
+    if (modal.kind !== "settings") return;
+    modal.cueLoginMode = (ev.currentTarget as HTMLSelectElement).value;
+  });
+
   document.querySelector<HTMLInputElement>("#modal-auto-approve-checkbox")?.addEventListener("change", (ev) => {
     if (modal.kind === "settings") {
       modal.autoApprove = (ev.currentTarget as HTMLInputElement).checked;
@@ -18781,6 +18887,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
             : currentModal.replySoundCustomDataUrl,
           clearReplySoundCustom: currentModal.clearReplySoundCustom,
           notifyOnlyWhenBackground: currentModal.notifyOnlyWhenBackground,
+          cueLoginMode: currentModal.cueLoginMode,
           downloadDirectory: !isMobilePlatform(state.platform) &&
             currentModal.downloadDirectory !== (snapshot?.settings.downloadDirectory ?? "")
             ? currentModal.downloadDirectory

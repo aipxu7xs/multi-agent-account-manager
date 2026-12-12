@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-cue-login-browser-options"
+description = "Enables the cue_login_browser_options command without any pre-configured scope."
+commands.allow = ["cue_login_browser_options"]
+
+[[permission]]
+identifier = "deny-cue-login-browser-options"
+description = "Denies the cue_login_browser_options command without any pre-configured scope."
+commands.deny = ["cue_login_browser_options"]

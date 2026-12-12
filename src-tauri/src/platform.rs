@@ -36,17 +36,31 @@ pub fn current_platform_name() -> &'static str {
 ///
 /// 默认浏览器共享同一份 Cookie 存储：登录第二个账号会顶掉第一个。
 /// 每个账号给一份独立的 `--user-data-dir`，两边互不影响。
-/// 找不到 Chromium 系浏览器时返回 Err，调用方退回系统默认浏览器。
+/// `app` 为 `None` 时按内置顺序自动探测；为 `Some(name)` 时固定用该 App。
+/// 找不到对应浏览器时返回 Err，调用方按兜底链降级。
 #[cfg(target_os = "macos")]
-pub fn open_isolated_browser(url: &str, profile_key: &str) -> Result<(), String> {
-  const APPS: &[(&str, &str)] = &[
-    ("/Applications/Google Chrome.app", "Google Chrome"),
-    ("/Applications/Microsoft Edge.app", "Microsoft Edge"),
-    ("/Applications/Brave Browser.app", "Brave Browser"),
-    ("/Applications/Chromium.app", "Chromium"),
-  ];
-  let Some((_, app_name)) = APPS.iter().find(|(path, _)| std::path::Path::new(path).exists()) else {
-    return Err("未找到 Chromium 系浏览器".to_string());
+pub fn open_isolated_browser(
+  url: &str,
+  profile_key: &str,
+  app: Option<&str>,
+) -> Result<(), String> {
+  let (bundle, app_name) = match app.map(str::trim).filter(|s| !s.is_empty()) {
+    Some(name) => {
+      // 只有 Chromium 系认 `--user-data-dir`，别把参数硬塞给 Safari。
+      let Some((path, known)) = CUE_CHROMIUM_APPS.iter().find(|(_, known)| *known == name) else {
+        return Err(format!("{name} 不支持独立实例（不认 --user-data-dir）"));
+      };
+      (*path, *known)
+    }
+    None => {
+      let Some((path, detected)) = CUE_CHROMIUM_APPS
+        .iter()
+        .find(|(path, _)| std::path::Path::new(path).exists())
+      else {
+        return Err("未找到 Chromium 系浏览器".to_string());
+      };
+      (*path, *detected)
+    }
   };
   let safe_key: String = profile_key
     .chars()
@@ -58,27 +72,73 @@ pub fn open_isolated_browser(url: &str, profile_key: &str) -> Result<(), String>
     .join("Library/Application Support/com.ldjx.accountmanager/browser-profiles")
     .join(if safe_key.is_empty() { "default".to_string() } else { safe_key });
   let _ = std::fs::create_dir_all(&dir);
-  let out = std::process::Command::new("/usr/bin/open")
-    .arg("-na")
-    .arg(app_name)
-    .arg("--args")
+  let Some(exe) = chromium_executable(std::path::Path::new(bundle), app_name) else {
+    return Err(format!("找不到 {app_name} 的可执行文件，请确认已安装"));
+  };
+  // 关键：**不能**用 `open -na <App> --args --user-data-dir=... <url>`。
+  // 实测（macOS 26, Chrome 159）：那样只会让 Chrome 带新配置起一个进程，
+  // 而 URL 会被 LaunchServices 当成「打开文档」交给**已经在运行的那个实例**，
+  // 于是登录页落进别的账号的 profile —— 两个 Cue 账号会登成同一个人。
+  // 直接执行 bundle 内的可执行文件可绕开这条投递路径。
+  //
+  // 用 `sh -c 'exec "$0" "$@" &'` 让子进程脱离并交给 launchd 收养（ppid=1），
+  // 避免长期挂着的 Chrome 变成僵尸进程；sh 自己立刻退出，不会阻塞调用方。
+  let status = std::process::Command::new("/bin/sh")
+    .arg("-c")
+    .arg(r#"exec "$0" "$@" >/dev/null 2>&1 &"#)
+    .arg(&exe)
     .arg(format!("--user-data-dir={}", dir.display()))
     .arg("--no-first-run")
     .arg("--no-default-browser-check")
-    .arg(url)
-    .output();
-  match out {
-    Ok(o) if o.status.success() => Ok(()),
-    Ok(o) => Err(format!(
-      "启动隔离浏览器失败: {}",
-      String::from_utf8_lossy(&o.stderr).trim()
-    )),
-    Err(err) => Err(format!("启动隔离浏览器失败: {err}")),
+    .arg(url.trim())
+    .status()
+    .map_err(|err| format!("启动隔离浏览器失败: {err}"))?;
+  if !status.success() {
+    return Err("启动隔离浏览器失败：拉起子进程异常退出".to_string());
   }
+  Ok(())
+}
+
+/// 从 app bundle 推出可执行文件路径：优先 `<bundle>/Contents/MacOS/<app 名>`，
+/// 取不到再读 Info.plist 的 CFBundleExecutable。两者都取不到返回 None。
+#[cfg(target_os = "macos")]
+fn chromium_executable(bundle: &std::path::Path, app_name: &str) -> Option<std::path::PathBuf> {
+  let direct = chromium_executable_in(bundle, app_name);
+  if direct.exists() {
+    return Some(direct);
+  }
+  let exec_name = bundle_plist_executable(bundle)?;
+  let from_plist = chromium_executable_in(bundle, &exec_name);
+  from_plist.exists().then_some(from_plist)
+}
+
+/// 纯路径推导，方便单测。
+#[cfg(target_os = "macos")]
+fn chromium_executable_in(bundle: &std::path::Path, exec_name: &str) -> std::path::PathBuf {
+  bundle.join("Contents").join("MacOS").join(exec_name)
+}
+
+#[cfg(target_os = "macos")]
+fn bundle_plist_executable(bundle: &std::path::Path) -> Option<String> {
+  let plist = bundle.join("Contents").join("Info.plist");
+  let out = std::process::Command::new("/usr/bin/plutil")
+    .args(["-extract", "CFBundleExecutable", "raw", "-o", "-"])
+    .arg(&plist)
+    .output()
+    .ok()?;
+  if !out.status.success() {
+    return None;
+  }
+  let name = String::from_utf8_lossy(&out.stdout).trim().to_string();
+  (!name.is_empty()).then_some(name)
 }
 
 #[cfg(not(target_os = "macos"))]
-pub fn open_isolated_browser(_url: &str, _profile_key: &str) -> Result<(), String> {
+pub fn open_isolated_browser(
+  _url: &str,
+  _profile_key: &str,
+  _app: Option<&str>,
+) -> Result<(), String> {
   Err("当前平台不支持隔离浏览器".to_string())
 }
 
@@ -121,6 +181,298 @@ pub fn open_external_browser(url: &str) -> Result<(), String> {
     }
   }
   open::that_detached(clean).map_err(|e| format!("打开系统浏览器失败: {e}"))
+}
+
+/// Cue 登录方式的默认值：保持 0.9.9 以来的行为（独立实例 + 自动探测 Chromium 系）。
+pub const DEFAULT_CUE_LOGIN_MODE: &str = "isolated:Google Chrome";
+/// 自动探测兜底顺序里的第一个 App 名（与 `DEFAULT_CUE_LOGIN_MODE` 对齐）。
+const DEFAULT_CUE_CHROMIUM_APP: &str = "Google Chrome";
+/// 预留值：本版本不实现内嵌 webview 登录，读到它按隔离实例处理。
+pub const CUE_LOGIN_MODE_IN_APP: &str = "in_app";
+pub const CUE_LOGIN_MODE_SYSTEM_DEFAULT: &str = "system_default";
+
+/// 支持 `--user-data-dir` 的 Chromium 系浏览器，顺序即自动探测优先级。
+const CUE_CHROMIUM_APPS: &[(&str, &str)] = &[
+  ("/Applications/Google Chrome.app", "Google Chrome"),
+  ("/Applications/Microsoft Edge.app", "Microsoft Edge"),
+  ("/Applications/Brave Browser.app", "Brave Browser"),
+  ("/Applications/Chromium.app", "Chromium"),
+  ("/Applications/Arc.app", "Arc"),
+];
+
+/// 只支持「已开浏览器」（不支持独立 profile）的 App。
+const CUE_BROWSER_ONLY_APPS: &[(&str, &str)] = &[("/Applications/Safari.app", "Safari")];
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CueBrowserOption {
+  /// 可直接写进 `cue_login_mode` 的完整值。
+  pub id: String,
+  /// 给人看的标题，例如「独占实例 · Google Chrome」。
+  pub label: String,
+  /// 补充说明，例如「每个账号一份独立配置」。
+  pub detail: String,
+  /// 未安装时仍返回，前端置灰。
+  pub available: bool,
+}
+
+fn cue_app_installed<F: Fn(&str) -> bool>(installed: &F, path: &str) -> bool {
+  installed(path)
+}
+
+/// 枚举可选的 Cue 登录方式（真实探测本机 `/Applications`）。
+pub fn cue_browser_options() -> Vec<CueBrowserOption> {
+  cue_browser_options_with(|path| std::path::Path::new(path).exists())
+}
+
+/// 枚举可选的 Cue 登录方式；`installed` 决定某个 App 路径是否可用（便于测试）。
+pub fn cue_browser_options_with<F>(installed: F) -> Vec<CueBrowserOption>
+where
+  F: Fn(&str) -> bool,
+{
+  let mut out = Vec::new();
+  for (path, name) in CUE_CHROMIUM_APPS {
+    let available = cue_app_installed(&installed, path);
+    out.push(CueBrowserOption {
+      id: format!("isolated:{name}"),
+      label: format!("独占实例 · {name}"),
+      detail: "每个账号一份独立配置，多账号 Cookie 互不覆盖".to_string(),
+      available,
+    });
+    out.push(CueBrowserOption {
+      id: format!("browser:{name}"),
+      label: format!("已开浏览器 · {name}"),
+      detail: "复用当前已打开的窗口，只新开标签页（不隔离配置）".to_string(),
+      available,
+    });
+  }
+  for (path, name) in CUE_BROWSER_ONLY_APPS {
+    out.push(CueBrowserOption {
+      id: format!("browser:{name}"),
+      label: format!("已开浏览器 · {name}"),
+      detail: "不支持独立配置，只能打开新标签页".to_string(),
+      available: cue_app_installed(&installed, path),
+    });
+  }
+  out.push(CueBrowserOption {
+    id: CUE_LOGIN_MODE_SYSTEM_DEFAULT.to_string(),
+    label: "系统默认浏览器".to_string(),
+    detail: "交给系统决定，通常是当前的默认浏览器".to_string(),
+    available: true,
+  });
+  out
+}
+
+/// 第一个可用的 Chromium 系 App 名。
+pub fn first_available_chromium_with<F>(installed: F) -> Option<&'static str>
+where
+  F: Fn(&str) -> bool,
+{
+  CUE_CHROMIUM_APPS
+    .iter()
+    .find(|(path, _)| cue_app_installed(&installed, path))
+    .map(|(_, name)| *name)
+}
+
+/// 一次打开登录页的具体方式。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CueOpenStep {
+  /// `isolated:<App>`：独立 `--user-data-dir` 实例。
+  Isolated(String),
+  /// `browser:<App>`：用已安装浏览器开新标签页（`open -a`，不加 `-n`）。
+  Named(String),
+  /// `system_default`：交给系统默认浏览器。
+  SystemDefault,
+}
+
+impl CueOpenStep {
+  /// 该步骤对应的 `cue_login_mode` 完整值。
+  pub fn mode_id(&self) -> String {
+    match self {
+      CueOpenStep::Isolated(app) => format!("isolated:{app}"),
+      CueOpenStep::Named(app) => format!("browser:{app}"),
+      CueOpenStep::SystemDefault => CUE_LOGIN_MODE_SYSTEM_DEFAULT.to_string(),
+    }
+  }
+
+  /// 给 notice 用的中文短名。
+  pub fn label(&self) -> String {
+    match self {
+      CueOpenStep::Isolated(app) => format!("独占实例 · {app}"),
+      CueOpenStep::Named(app) => format!("{app}（已开浏览器）"),
+      CueOpenStep::SystemDefault => "系统默认浏览器".to_string(),
+    }
+  }
+}
+
+/// 把设置值归一化成合法取值；非法值退回默认，绝不 panic。
+pub fn normalize_cue_login_mode(raw: &str) -> String {
+  let trimmed = raw.trim();
+  if trimmed.is_empty() {
+    return DEFAULT_CUE_LOGIN_MODE.to_string();
+  }
+  if trimmed.eq_ignore_ascii_case(CUE_LOGIN_MODE_SYSTEM_DEFAULT) {
+    return CUE_LOGIN_MODE_SYSTEM_DEFAULT.to_string();
+  }
+  if trimmed.eq_ignore_ascii_case(CUE_LOGIN_MODE_IN_APP) {
+    // 预留值：保留原样，打开时按 isolated:<第一个可用 Chromium 系> 处理。
+    return CUE_LOGIN_MODE_IN_APP.to_string();
+  }
+  for prefix in ["isolated:", "browser:"] {
+    if let Some(app) = trimmed.strip_prefix(prefix) {
+      let app = app.trim();
+      if !app.is_empty() && app.chars().count() <= 80 && !app.chars().any(|c| c.is_control()) {
+        return format!("{prefix}{app}");
+      }
+    }
+  }
+  eprintln!("[cue-login] 非法 cue_login_mode={trimmed:?}，回退到 {DEFAULT_CUE_LOGIN_MODE}");
+  DEFAULT_CUE_LOGIN_MODE.to_string()
+}
+
+/// 解析 `cue_login_mode`：`isolated:X` / `browser:X` / `system_default` / 预留的 `in_app`。
+///
+/// 非法值与预留值都给确定行为（回退到隔离实例），不 panic、不报错。
+pub fn parse_cue_login_mode_with<F>(raw: &str, installed: F) -> CueOpenStep
+where
+  F: Fn(&str) -> bool,
+{
+  let trimmed = raw.trim();
+  if trimmed.is_empty() {
+    return CueOpenStep::Isolated(DEFAULT_CUE_CHROMIUM_APP.to_string());
+  }
+  if trimmed.eq_ignore_ascii_case(CUE_LOGIN_MODE_SYSTEM_DEFAULT) {
+    return CueOpenStep::SystemDefault;
+  }
+  if trimmed.eq_ignore_ascii_case(CUE_LOGIN_MODE_IN_APP) {
+    let app = first_available_chromium_with(&installed).unwrap_or(DEFAULT_CUE_CHROMIUM_APP);
+    eprintln!("[cue-login] cue_login_mode=in_app 本版本未实现，按 isolated:{app} 处理");
+    return CueOpenStep::Isolated(app.to_string());
+  }
+  if let Some(app) = trimmed.strip_prefix("isolated:") {
+    let app = app.trim();
+    if !app.is_empty() {
+      return CueOpenStep::Isolated(app.to_string());
+    }
+  }
+  if let Some(app) = trimmed.strip_prefix("browser:") {
+    let app = app.trim();
+    if !app.is_empty() {
+      return CueOpenStep::Named(app.to_string());
+    }
+  }
+  eprintln!("[cue-login] 无法识别的 cue_login_mode={trimmed:?}，回退到 {DEFAULT_CUE_LOGIN_MODE}");
+  CueOpenStep::Isolated(DEFAULT_CUE_CHROMIUM_APP.to_string())
+}
+
+/// 兜底链：用户选的方式 → `isolated:<第一个可用 Chromium 系>` → `system_default`。
+pub fn cue_open_steps(raw: &str) -> Vec<CueOpenStep> {
+  cue_open_steps_with(raw, |path| std::path::Path::new(path).exists())
+}
+
+pub fn cue_open_steps_with<F>(raw: &str, installed: F) -> Vec<CueOpenStep>
+where
+  F: Fn(&str) -> bool,
+{
+  let primary = parse_cue_login_mode_with(raw, &installed);
+  let mut steps: Vec<CueOpenStep> = Vec::new();
+  if !matches!(primary, CueOpenStep::SystemDefault) {
+    steps.push(primary);
+    if let Some(app) = first_available_chromium_with(&installed) {
+      let isolated = CueOpenStep::Isolated(app.to_string());
+      if !steps.contains(&isolated) {
+        steps.push(isolated);
+      }
+    }
+  }
+  steps.push(CueOpenStep::SystemDefault);
+  steps
+}
+
+/// 实际用了哪一级兜底，供调用方写 notice。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CueOpenReport {
+  pub mode: String,
+  pub label: String,
+  pub fell_back: bool,
+}
+
+impl CueOpenReport {
+  /// 兜底发生时给用户的提示；没兜底则为 None。
+  pub fn fallback_notice(&self) -> Option<String> {
+    self
+      .fell_back
+      .then(|| format!("已用 {} 打开登录页（你选的方式不可用）", self.label))
+  }
+}
+
+/// 按设置打开 Cue 登录页，失败时按兜底链逐级降级。
+#[cfg(desktop)]
+pub fn open_cue_login_page(
+  url: &str,
+  profile_key: &str,
+  raw_mode: &str,
+) -> Result<CueOpenReport, String> {
+  let steps = cue_open_steps(raw_mode);
+  let mut errors: Vec<String> = Vec::new();
+  for (idx, step) in steps.iter().enumerate() {
+    let result = match step {
+      CueOpenStep::Isolated(app) => open_isolated_browser(url, profile_key, Some(app.as_str())),
+      CueOpenStep::Named(app) => open_named_browser(url, app),
+      CueOpenStep::SystemDefault => open_external_browser(url),
+    };
+    match result {
+      Ok(()) => {
+        if idx > 0 {
+          eprintln!(
+            "[cue-login] cue_login_mode={raw_mode:?} 不可用（{}），已降级为 {}",
+            errors.join("；"),
+            step.mode_id()
+          );
+        }
+        return Ok(CueOpenReport {
+          mode: step.mode_id(),
+          label: step.label(),
+          fell_back: idx > 0,
+        });
+      }
+      Err(err) => errors.push(format!("{}: {err}", step.mode_id())),
+    }
+  }
+  Err(format!("打开 Cue 登录页失败（{}）", errors.join("；")))
+}
+
+/// 用指定的已安装浏览器打开链接：`open -a <App> <url>`（不加 `-n`，即复用已开窗口开新标签页）。
+#[cfg(desktop)]
+#[cfg(target_os = "macos")]
+pub fn open_named_browser(url: &str, app: &str) -> Result<(), String> {
+  let clean = url.trim();
+  let app_name = app.trim();
+  if clean.is_empty() {
+    return Err("目标链接为空".to_string());
+  }
+  if app_name.is_empty() {
+    return Err("未指定浏览器".to_string());
+  }
+  let out = std::process::Command::new("/usr/bin/open")
+    .arg("-a")
+    .arg(app_name)
+    .arg(clean)
+    .output();
+  match out {
+    Ok(o) if o.status.success() => Ok(()),
+    Ok(o) => Err(format!(
+      "用 {app_name} 打开失败: {}",
+      String::from_utf8_lossy(&o.stderr).trim()
+    )),
+    Err(err) => Err(format!("用 {app_name} 打开失败: {err}")),
+  }
+}
+
+#[cfg(desktop)]
+#[cfg(not(target_os = "macos"))]
+pub fn open_named_browser(_url: &str, app: &str) -> Result<(), String> {
+  Err(format!("当前平台不支持指定浏览器（{app}）"))
 }
 
 pub const SUPPORTS_ACCOUNT_PROXY: bool = true;
@@ -4237,6 +4589,43 @@ pub use tauri_plugin_account_session as mobile;
 mod tests {
   use super::*;
 
+  #[cfg(target_os = "macos")]
+  #[test]
+  fn chromium_executable_is_derived_from_bundle() {
+    let bundle = std::path::Path::new("/Applications/Google Chrome.app");
+    assert_eq!(
+      chromium_executable_in(bundle, "Google Chrome"),
+      std::path::PathBuf::from("/Applications/Google Chrome.app/Contents/MacOS/Google Chrome")
+    );
+    // 每个受支持的 Chromium 系 App，用 App 名就能推出可执行文件名。
+    for (path, name) in CUE_CHROMIUM_APPS {
+      let exe = chromium_executable_in(std::path::Path::new(path), name);
+      assert_eq!(
+        exe.file_name().unwrap().to_string_lossy(),
+        *name,
+        "{name} 的可执行文件名应与 App 名一致"
+      );
+      assert!(exe.starts_with(path), "{name} 的可执行文件必须在 bundle 内");
+    }
+  }
+
+  #[cfg(target_os = "macos")]
+  #[test]
+  fn isolated_browser_rejects_non_chromium_apps() {
+    // Safari 不认 --user-data-dir，必须在开进程之前就拒绝，不能静默退回默认浏览器。
+    let err = open_isolated_browser("https://cue.im/login", "uuid-x", Some("Safari"))
+      .expect_err("Safari 必须被拒绝");
+    assert!(err.contains("Safari"), "错误信息要指明是哪个 App: {err}");
+  }
+
+  #[cfg(target_os = "macos")]
+  #[test]
+  fn isolated_browser_survives_unknown_browser_name() {
+    let err = open_isolated_browser("https://cue.im/login", "uuid-x", Some("不存在的浏览器"))
+      .expect_err("未知浏览器必须报错");
+    assert!(err.contains("不支持独立实例"), "实际: {err}");
+  }
+
   #[test]
   fn parse_and_format_account_proxy_rules() {
     assert_eq!(parse_account_proxy("   "), Ok(None));
@@ -4737,5 +5126,164 @@ mod tests {
 </dict></array></plist>"#;
     assert!(!plist_url_types_declare_scheme(without_cuedev, CUE_RELAY_URL_SCHEME));
     assert!(!plist_url_types_declare_scheme("", CUE_RELAY_URL_SCHEME));
+  }
+
+  fn installed_none(_path: &str) -> bool {
+    false
+  }
+
+  fn installed_chrome_only(path: &str) -> bool {
+    path == "/Applications/Google Chrome.app"
+  }
+
+  fn installed_edge_only(path: &str) -> bool {
+    path == "/Applications/Microsoft Edge.app"
+  }
+
+  #[test]
+  fn cue_login_mode_normalizes_known_and_junk_values() {
+    assert_eq!(normalize_cue_login_mode(""), DEFAULT_CUE_LOGIN_MODE);
+    assert_eq!(normalize_cue_login_mode("   "), DEFAULT_CUE_LOGIN_MODE);
+    assert_eq!(normalize_cue_login_mode("  isolated:Microsoft Edge  "), "isolated:Microsoft Edge");
+    assert_eq!(normalize_cue_login_mode("browser:Safari"), "browser:Safari");
+    assert_eq!(normalize_cue_login_mode("system_default"), "system_default");
+    assert_eq!(normalize_cue_login_mode("in_app"), CUE_LOGIN_MODE_IN_APP);
+    // 非法值有确定行为：回退到默认，不 panic。
+    assert_eq!(normalize_cue_login_mode("chromium"), DEFAULT_CUE_LOGIN_MODE);
+    assert_eq!(normalize_cue_login_mode("isolated:"), DEFAULT_CUE_LOGIN_MODE);
+    assert_eq!(normalize_cue_login_mode("browser:  "), DEFAULT_CUE_LOGIN_MODE);
+  }
+
+  #[test]
+  fn cue_login_mode_parses_every_supported_shape() {
+    assert_eq!(
+      parse_cue_login_mode_with("isolated:Brave Browser", installed_none),
+      CueOpenStep::Isolated("Brave Browser".to_string())
+    );
+    assert_eq!(
+      parse_cue_login_mode_with("browser:Microsoft Edge", installed_none),
+      CueOpenStep::Named("Microsoft Edge".to_string())
+    );
+    assert_eq!(
+      parse_cue_login_mode_with("system_default", installed_none),
+      CueOpenStep::SystemDefault
+    );
+    // 预留值 in_app：按 isolated:<第一个可用 Chromium 系> 处理。
+    assert_eq!(
+      parse_cue_login_mode_with("in_app", installed_edge_only),
+      CueOpenStep::Isolated("Microsoft Edge".to_string())
+    );
+    // 一个 Chromium 系都没装时退回默认 App 名，不 panic、不报错。
+    assert_eq!(
+      parse_cue_login_mode_with("in_app", installed_none),
+      CueOpenStep::Isolated(DEFAULT_CUE_CHROMIUM_APP.to_string())
+    );
+    // 未知值同样有确定行为。
+    assert_eq!(
+      parse_cue_login_mode_with("whatever", installed_none),
+      CueOpenStep::Isolated(DEFAULT_CUE_CHROMIUM_APP.to_string())
+    );
+    // 空值等于默认值。
+    assert_eq!(
+      parse_cue_login_mode_with("", installed_chrome_only),
+      CueOpenStep::Isolated(DEFAULT_CUE_CHROMIUM_APP.to_string())
+    );
+  }
+
+  #[test]
+  fn cue_login_options_keep_missing_browsers_and_always_offer_system_default() {
+    let options = cue_browser_options_with(installed_chrome_only);
+    assert_eq!(options.len(), CUE_CHROMIUM_APPS.len() * 2 + CUE_BROWSER_ONLY_APPS.len() + 1);
+    let chrome_isolated = options
+      .iter()
+      .find(|o| o.id == "isolated:Google Chrome")
+      .expect("必须列出 Chrome 隔离实例");
+    assert!(chrome_isolated.available);
+    let edge = options
+      .iter()
+      .find(|o| o.id == "isolated:Microsoft Edge")
+      .expect("未安装的浏览器也要返回");
+    assert!(!edge.available, "未安装时 available 必须为 false");
+    let safari = options
+      .iter()
+      .find(|o| o.id == "browser:Safari")
+      .expect("Safari 只出 browser: 选项");
+    assert!(!safari.available);
+    assert!(
+      !options.iter().any(|o| o.id == "isolated:Safari"),
+      "Safari 不支持 --user-data-dir，不能出 isolated 选项"
+    );
+    let system_default = options.last().expect("末尾必须有兜底项");
+    assert_eq!(system_default.id, CUE_LOGIN_MODE_SYSTEM_DEFAULT);
+    assert!(system_default.available);
+    assert_eq!(
+      options
+        .iter()
+        .filter(|o| o.id == CUE_LOGIN_MODE_SYSTEM_DEFAULT)
+        .count(),
+      1
+    );
+  }
+
+  #[test]
+  fn cue_open_steps_follow_fallback_chain() {
+    // 首选可用：只降级到系统默认浏览器。
+    assert_eq!(
+      cue_open_steps_with("isolated:Google Chrome", installed_chrome_only),
+      vec![
+        CueOpenStep::Isolated("Google Chrome".to_string()),
+        CueOpenStep::SystemDefault
+      ]
+    );
+    // 首选不可用：用户选择 → 第一个可用 Chromium 系 → 系统默认。
+    assert_eq!(
+      cue_open_steps_with("isolated:Google Chrome", installed_edge_only),
+      vec![
+        CueOpenStep::Isolated("Google Chrome".to_string()),
+        CueOpenStep::Isolated("Microsoft Edge".to_string()),
+        CueOpenStep::SystemDefault
+      ]
+    );
+    // browser: 选择同样走兜底链，且 Safari 不会进 Chromium 隔离候选。
+    assert_eq!(
+      cue_open_steps_with("browser:Safari", installed_edge_only),
+      vec![
+        CueOpenStep::Named("Safari".to_string()),
+        CueOpenStep::Isolated("Microsoft Edge".to_string()),
+        CueOpenStep::SystemDefault
+      ]
+    );
+    // system_default 不再叠加任何兜底。
+    assert_eq!(
+      cue_open_steps_with("system_default", installed_edge_only),
+      vec![CueOpenStep::SystemDefault]
+    );
+    // 一个 Chromium 系都没装：只剩用户选择 + 系统默认。
+    assert_eq!(
+      cue_open_steps_with("browser:Safari", installed_none),
+      vec![
+        CueOpenStep::Named("Safari".to_string()),
+        CueOpenStep::SystemDefault
+      ]
+    );
+  }
+
+  #[test]
+  fn cue_open_report_notice_only_mentions_fallback() {
+    let primary = CueOpenReport {
+      mode: "isolated:Google Chrome".to_string(),
+      label: CueOpenStep::Isolated("Google Chrome".to_string()).label(),
+      fell_back: false,
+    };
+    assert_eq!(primary.fallback_notice(), None);
+    let degraded = CueOpenReport {
+      mode: "system_default".to_string(),
+      label: CueOpenStep::SystemDefault.label(),
+      fell_back: true,
+    };
+    assert_eq!(
+      degraded.fallback_notice().as_deref(),
+      Some("已用 系统默认浏览器 打开登录页（你选的方式不可用）")
+    );
   }
 }

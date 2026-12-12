@@ -29,6 +29,7 @@ const APP_COMMANDS: &[&str] = &[
   "copy_account_cookie",
   "import_account_cookies",
   "start_cue_browser_login",
+  "cue_login_browser_options",
   "import_cue_token_or_cookies",
   "refresh_cue_account_status",
   "sync_cue_agents",

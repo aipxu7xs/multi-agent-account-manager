@@ -171,6 +171,12 @@ async fn start_cue_browser_login(
   mgr.start_cue_browser_login(&app, &uuid).await
 }
 
+/// 列出本机可选的 Cue 登录方式（未安装的浏览器也会返回，前端置灰）。
+#[tauri::command]
+fn cue_login_browser_options() -> Vec<platform::CueBrowserOption> {
+  platform::cue_browser_options()
+}
+
 #[tauri::command]
 async fn import_cue_token_or_cookies(
   app: AppHandle,
@@ -1138,6 +1144,7 @@ async fn update_app_settings(
   clear_reply_sound_custom: Option<bool>,
   notify_only_when_background: Option<bool>,
   download_directory: Option<String>,
+  cue_login_mode: Option<String>,
 ) -> Result<ManagerSnapshot, String> {
   if webview.label() != "manager" {
     return Err("仅账号管理页可以修改应用设置".to_string());
@@ -1163,6 +1170,7 @@ async fn update_app_settings(
       clear_reply_sound_custom,
       notify_only_when_background,
       download_directory,
+      cue_login_mode,
     )
     .await
 }
@@ -2710,6 +2718,7 @@ pub fn run() {
       copy_account_cookie,
       import_account_cookies,
       start_cue_browser_login,
+      cue_login_browser_options,
       import_cue_token_or_cookies,
       refresh_cue_account_status,
       sync_cue_agents,

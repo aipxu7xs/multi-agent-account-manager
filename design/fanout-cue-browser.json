@@ -1,0 +1,19 @@
+[
+  {
+    "id": "cue-browser-choice",
+    "brief": "design/task-cue-browser-choice.md",
+    "files": [
+      "src-tauri/src/storage.rs", "src-tauri/src/platform.rs", "src-tauri/src/session_manager.rs",
+      "src-tauri/src/lib.rs", "src-tauri/build.rs", "src-tauri/capabilities/manager.json",
+      "src/main.ts", "src/antumi.css", "src/locales/en.ts"
+    ],
+    "constraints": [
+      "默认值必须是 isolated:Google Chrome，不许让老用户行为突变",
+      "cue_login_browser_options 必须三处登记（build.rs / capabilities / lib.rs generate_handler!）",
+      "遇到 in_app 预留值要按 isolated 处理并记日志，不许 panic 或报错",
+      "未安装的浏览器 available=false 但仍然返回，前端置灰",
+      "新增中文文案必须同时补 src/locales/en.ts",
+      "不要动 cue-session.json 落盘回退逻辑和 is_server_auth_rejection 登出判定"
+    ]
+  }
+]
