@@ -21568,6 +21568,13 @@ function handleCommandPaletteGlobalKeyDown(ev: KeyboardEvent): void {
 }
 
 window.addEventListener("keydown", handleCommandPaletteGlobalKeyDown, { capture: true });
+// 调试：验证「这段模块代码确实执行了」+「探针机制本身可用（点击一定能触发）」
+__kbdProbe("init-ok · 等待按键/点击");
+window.addEventListener(
+  "pointerdown",
+  () => __kbdProbe("pointerdown-ok（探针可用）"),
+  { capture: true },
+);
 
 (window as unknown as { __maamHandleAndroidBack?: () => boolean }).__maamHandleAndroidBack =
   (): boolean => {
