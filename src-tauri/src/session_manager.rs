@@ -5467,6 +5467,9 @@ struct InnerState {
   desktop_left_pane_width: f64,
   #[cfg_attr(not(desktop), allow(dead_code))]
   desktop_stage_hidden: bool,
+  /// 分屏：(左账号, 右账号, 左屏占比)。None 表示单视图。
+  #[cfg_attr(not(desktop), allow(dead_code))]
+  desktop_split: Option<(AccountKey, AccountKey, f64)>,
   #[cfg_attr(not(desktop), allow(dead_code))]
   desktop_top_offset: f64,
   #[cfg_attr(not(desktop), allow(dead_code))]
@@ -6093,6 +6096,7 @@ impl SessionManager {
         desktop_drawer_open: false,
         desktop_left_pane_width: LEFT_PANE_WIDTH,
         desktop_stage_hidden: false,
+        desktop_split: None,
         desktop_top_offset: DESKTOP_WEBVIEW_TOP_OFFSET,
         desktop_css_zoom_x: 1.0,
         desktop_css_zoom_y: 1.0,
@@ -7816,6 +7820,57 @@ impl SessionManager {
       .height
       .saturating_sub(top_phys)
       .saturating_sub(statusbar_phys);
+
+    // ---------- 分屏：两个账号并排 ----------
+    if !locked.desktop_stage_hidden && right_phys > 1 && wv_height_phys > 1 {
+      if let Some((left_key, right_key, ratio)) = locked.desktop_split.clone() {
+        let left_entry = locked.warm_pool.get(&left_key);
+        let right_entry = locked.warm_pool.get(&right_key);
+        if let (Some(le), Some(re)) = (left_entry, right_entry) {
+          let gap = ((8.0 * scale).round().max(0.0)) as u32;
+          let avail = right_phys.saturating_sub(gap);
+          let ratio = ratio.clamp(0.25, 0.75);
+          let lw = ((avail as f64) * ratio).round().max(0.0) as u32;
+          let rw = avail.saturating_sub(lw);
+          if lw > 1 && rw > 1 {
+            if let Some(wv) = app.get_webview(&le.webview_label) {
+              let _ = wv.set_bounds(tauri::Rect {
+                position: tauri::PhysicalPosition::new(left_phys as i32, top_phys as i32).into(),
+                size: tauri::PhysicalSize::new(lw, wv_height_phys).into(),
+              });
+              let _ = wv.show();
+            }
+            if let Some(wv) = app.get_webview(&re.webview_label) {
+              let _ = wv.set_bounds(tauri::Rect {
+                position: tauri::PhysicalPosition::new(
+                  (left_phys + lw + gap) as i32,
+                  top_phys as i32,
+                )
+                .into(),
+                size: tauri::PhysicalSize::new(rw, wv_height_phys).into(),
+              });
+              let _ = wv.show();
+            }
+            // 其余温池视图一律隐藏，避免叠在分屏之上
+            for entry in locked.warm_pool.values() {
+              if entry.webview_label != le.webview_label && entry.webview_label != re.webview_label {
+                if let Some(wv) = app.get_webview(&entry.webview_label) {
+                  let _ = wv.hide();
+                }
+              }
+            }
+            return;
+          }
+        }
+        // 分屏账号还没就绪：先隐藏所有视图，等下一次布局重算
+        for entry in locked.warm_pool.values() {
+          if let Some(wv) = app.get_webview(&entry.webview_label) {
+            let _ = wv.hide();
+          }
+        }
+        return;
+      }
+    }
 
     let active_committed_label = locked.active_slot.as_ref().and_then(|slot| {
       let hiding_native_stage = slot.account_key.provider_id.is_external()
@@ -20634,6 +20689,38 @@ impl SessionManager {
       self.emit_snapshot(app, &snap);
     }
     Ok(snap)
+  }
+
+  /// 设置分屏：传入右屏账号（None 表示退出分屏）。左屏固定为当前活动账号。
+  pub async fn set_desktop_split(
+    &self,
+    app: &AppHandle,
+    secondary: Option<AccountKey>,
+    ratio: Option<f64>,
+  ) -> Result<(), String> {
+    let mut locked = self.inner.lock().await;
+    match secondary {
+      None => {
+        locked.desktop_split = None;
+      }
+      Some(right) => {
+        let left = locked
+          .active_slot
+          .as_ref()
+          .map(|slot| slot.account_key.clone())
+          .ok_or_else(|| "当前没有活动账号，无法分屏".to_string())?;
+        if left == right {
+          return Err("左屏和右屏不能是同一个账号".to_string());
+        }
+        let r = ratio.unwrap_or(0.5).clamp(0.25, 0.75);
+        locked.desktop_split = Some((left, right, r));
+      }
+    }
+    #[cfg(desktop)]
+    Self::apply_desktop_layout_locked(app, &locked);
+    #[cfg(not(desktop))]
+    let _ = app;
+    Ok(())
   }
 
   /// 在舞台区域显示内嵌的 DSH Web UI（复用子 webview，不跳系统浏览器）。

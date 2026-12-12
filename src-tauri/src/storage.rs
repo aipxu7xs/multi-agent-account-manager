@@ -3270,7 +3270,7 @@ mod tests {
     });
     let (def_store, _) = migrate_from_value(empty_val).expect("migrate defaults");
     assert_eq!(def_store.settings.max_warm_desktop_views, 3);
-    assert_eq!(def_store.settings.idle_reclaim_mins, 10);
+    assert_eq!(def_store.settings.idle_reclaim_mins, 5);
 
     let low_val = json!({
       "version": STORE_VERSION,

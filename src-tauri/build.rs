@@ -1,6 +1,7 @@
 const APP_COMMANDS: &[&str] = &[
   "get_manager_state",
   "set_desktop_stage_hidden",
+  "set_desktop_split",
   "show_dsh_web_stage",
   "hide_dsh_web_stage",
   "dsh_web_start",

@@ -163,6 +163,7 @@
     "allow-plugin-market-query",
     "allow-plugin-market-categories",
     "allow-show-dsh-web-stage",
-    "allow-hide-dsh-web-stage"
+    "allow-hide-dsh-web-stage",
+    "allow-set-desktop-split"
   ]
 }

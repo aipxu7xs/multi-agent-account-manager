@@ -1275,6 +1275,7 @@ const ICON_EDIT = `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" s
 const ICON_TRASH = `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg>`;
 const ICON_USER_PLUS = `<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><line x1="19" y1="8" x2="19" y2="14"/><line x1="22" y1="11" x2="16" y2="11"/></svg>`;
 // const ICON_UPDATE = `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>`;
+const ICON_SPLIT = `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="8" height="16" rx="1.5"/><rect x="13" y="4" width="8" height="16" rx="1.5"/></svg>`;
 const ICON_SETTINGS = `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>`;
 const ICON_THEME_DARK = `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>`;
 const ICON_THEME_LIGHT = `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><line x1="12" y1="2" x2="12" y2="4"/><line x1="12" y1="20" x2="12" y2="22"/><line x1="4.93" y1="4.93" x2="6.34" y2="6.34"/><line x1="17.66" y1="17.66" x2="19.07" y2="19.07"/><line x1="2" y1="12" x2="4" y2="12"/><line x1="20" y1="12" x2="22" y2="12"/><line x1="6.34" y1="17.66" x2="4.93" y2="19.07"/><line x1="19.07" y1="4.93" x2="17.66" y2="6.34"/></svg>`;
@@ -2052,6 +2053,10 @@ const dshPluginLog: DshPluginLogEntry[] = [];
 let dshPendingExpanded = false;
 let dshWebStatus: DshWebStatus | null = null;
 let dshWebStageOpen = false;
+/** 分屏：右屏账号（null 表示未分屏） */
+let splitSecondaryKey: AccountKey | null = null;
+let splitRatio = 0.5;
+let splitMenuOpen = false;
 let dshWebSession: DshWebSession | null = null;
 let dshWebStatusLoaded = false;
 let dshWebStatusLoading = false;
@@ -4443,6 +4448,50 @@ async function stopDshWeb(): Promise<void> {
   }
 }
 
+/* ---------- 分屏 ---------- */
+async function applyDesktopSplit(): Promise<void> {
+  try {
+    await invoke<void>("set_desktop_split", {
+      secondary: splitSecondaryKey,
+      ratio: splitRatio,
+    });
+  } catch (err) {
+    console.warn("分屏失败", err);
+  }
+}
+
+function splitCandidates(state: ManagerSnapshot | null): AccountRecord[] {
+  const accounts = state?.accounts ?? [];
+  const active = state?.activeAccount;
+  return accounts.filter(
+    (acc) => !(active && acc.providerId === active.providerId && acc.uuid === active.uuid)
+  );
+}
+
+function renderSplitMenu(state: ManagerSnapshot | null): string {
+  if (!splitMenuOpen) return "";
+  const candidates = splitCandidates(state);
+  const rows = candidates.length
+    ? candidates
+        .map(
+          (acc) => `<button class="wx-split-row" data-split-key="${escapeHtml(acc.providerId)}:${escapeHtml(acc.uuid)}" type="button">
+            <span class="wx-split-row-name">${escapeHtml(localizeAccountAlias(acc.alias))}</span>
+            <span class="wx-plugin-spec">${escapeHtml(acc.providerId)}</span>
+          </button>`
+        )
+        .join("")
+    : `<div class="wx-plugin-empty">${tHtml("没有其他账号可分屏")}</div>`;
+  return `<div class="wx-split-menu">
+    <div class="wx-split-menu-head">${tHtml("选择右屏账号")}</div>
+    ${rows}
+    ${
+      splitSecondaryKey
+        ? `<button class="wx-split-row danger" data-split-clear="1" type="button">${tHtml("退出分屏")}</button>`
+        : ""
+    }
+  </div>`;
+}
+
 async function openDshWeb(): Promise<void> {
   const url = getDshWebFullUrl();
   if (!url) return;
@@ -4977,12 +5026,14 @@ function renderDesktopStageArea(
                 : ""
             }
             <button class="wx-hdr-btn icon-only" data-provider-id="${escapeHtml(activeAcc.providerId)}" data-reload-uuid="${escapeHtml(activeAcc.uuid)}" type="button" title="${tHtml("刷新网页")}">${ICON_REFRESH}</button>
+            <button id="desktop-split-toggle-btn" class="wx-hdr-btn icon-only ${splitSecondaryKey ? "active" : ""}" type="button" title="${tHtml("分屏对比（左右各一个账号）")}">${ICON_SPLIT}</button>
             <button id="desktop-drawer-toggle-btn" class="wx-hdr-btn icon-only ${drawerOpen ? "active" : ""}" type="button" title="${drawerOpen ? t("收起详情面板") : t("展开详情面板")}">${ICON_MORE_DOTS}</button>
             ${winControls}
           </div>
         </header>
         <div class="wx-stage-split">
           <div class="wx-webview-mount-hole"></div>
+          ${renderSplitMenu(state)}
           ${drawerOpen ? renderDesktopDetailDrawer(state, provider, false) : ""}
         </div>
       </main>
@@ -12733,6 +12784,33 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
       cueStageError = "";
       viewMode = "provider";
       await callCommand("switch_account", { providerId: pid, uuid: ext.id }, null);
+    });
+  });
+
+  document.querySelector("#desktop-split-toggle-btn")?.addEventListener("click", () => {
+    splitMenuOpen = !splitMenuOpen;
+    rerenderPreservingScroll();
+  });
+
+  document.querySelectorAll<HTMLElement>("[data-split-key]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const raw = btn.dataset.splitKey ?? "";
+      const idx = raw.indexOf(":");
+      if (idx <= 0) return;
+      splitSecondaryKey = {
+        providerId: raw.slice(0, idx) as ProviderId,
+        uuid: raw.slice(idx + 1),
+      } as AccountKey;
+      splitMenuOpen = false;
+      void applyDesktopSplit().then(() => rerenderPreservingScroll());
+    });
+  });
+
+  document.querySelectorAll<HTMLElement>("[data-split-clear]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      splitSecondaryKey = null;
+      splitMenuOpen = false;
+      void applyDesktopSplit().then(() => rerenderPreservingScroll());
     });
   });
 

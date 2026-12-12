@@ -780,6 +780,16 @@ async fn set_desktop_drawer_open(
 }
 
 #[tauri::command]
+async fn set_desktop_split(
+  app: AppHandle,
+  mgr: State<'_, Arc<SessionManager>>,
+  secondary: Option<crate::storage::AccountKey>,
+  ratio: Option<f64>,
+) -> Result<(), String> {
+  mgr.set_desktop_split(&app, secondary, ratio).await
+}
+
+#[tauri::command]
 async fn show_dsh_web_stage(
   app: AppHandle,
   mgr: State<'_, Arc<SessionManager>>,
@@ -2747,6 +2757,7 @@ pub fn run() {
       set_ui_zoom,
       set_desktop_drawer_open,
       set_desktop_stage_hidden,
+      set_desktop_split,
       show_dsh_web_stage,
       hide_dsh_web_stage,
       set_desktop_left_pane_width,
