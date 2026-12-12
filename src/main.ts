@@ -21492,10 +21492,14 @@ async function runCommandPaletteItem(item: CommandPaletteItem): Promise<void> {
 function openCommandPalette(): void {
   if (commandPaletteOpen) return;
   // 弹窗中的 Esc / Enter / 方向键有自己的语义，面板只在不遮挡业务弹窗时打开。
-  if (!snapshot || modal.kind !== "none") {
-    __kbdProbe(`blocked: snapshot=${Boolean(snapshot)} modal=${modal.kind}`);
-    return;
-  }
+  if (!snapshot || modal.kind !== "none") return;
+  // 原生账号 webview 是画在 HTML 之上的，不隐藏的话会把面板盖住（实测只露出左边一条）。
+  // 弹窗走的是同一个开关，这里保持一致。
+  void invoke<ManagerSnapshot>("set_modal_active", { active: true })
+    .then((snap) => {
+      snapshot = snap;
+    })
+    .catch(() => {});
   const root = ensureCommandPaletteRoot();
   commandPaletteReturnFocus =
     document.activeElement instanceof HTMLElement ? document.activeElement : null;
@@ -21511,6 +21515,11 @@ function openCommandPalette(): void {
 
 function closeCommandPalette(): void {
   if (!commandPaletteOpen) return;
+  void invoke<ManagerSnapshot>("set_modal_active", { active: modal.kind !== "none" })
+    .then((snap) => {
+      snapshot = snap;
+    })
+    .catch(() => {});
   commandPaletteOpen = false;
   commandPaletteQuery = "";
   commandPaletteActiveIndex = 0;
@@ -21532,22 +21541,7 @@ function toggleCommandPalette(): void {
 }
 
 // 捕获阶段拦截，保证输入框聚焦时 Cmd/Ctrl+K 也能打开；同时不碰其它既有快捷键。
-/// 临时调试：显示命令面板快捷键的接收与拦截情况。
-function __kbdProbe(msg: string): void {
-  let el = document.querySelector<HTMLElement>("#kbd-probe");
-  if (!el) {
-    el = document.createElement("div");
-    el.id = "kbd-probe";
-    el.style.cssText =
-      "position:fixed;right:8px;bottom:8px;z-index:99999;padding:3px 8px;border-radius:4px;" +
-      "background:rgba(0,0,0,.78);color:#7cf;font:12px/1.4 ui-monospace,monospace;pointer-events:none;";
-    document.body.appendChild(el);
-  }
-  el.textContent = msg;
-}
-
 function handleCommandPaletteGlobalKeyDown(ev: KeyboardEvent): void {
-  __kbdProbe(`key=${ev.key} code=${ev.code} meta=${ev.metaKey} ctrl=${ev.ctrlKey}`);
   if (ev.repeat) return;
   const isPaletteCombo =
     (ev.metaKey || ev.ctrlKey) &&
@@ -21568,13 +21562,6 @@ function handleCommandPaletteGlobalKeyDown(ev: KeyboardEvent): void {
 }
 
 window.addEventListener("keydown", handleCommandPaletteGlobalKeyDown, { capture: true });
-// 调试：验证「这段模块代码确实执行了」+「探针机制本身可用（点击一定能触发）」
-__kbdProbe("init-ok · 等待按键/点击");
-window.addEventListener(
-  "pointerdown",
-  () => __kbdProbe("pointerdown-ok（探针可用）"),
-  { capture: true },
-);
 
 (window as unknown as { __maamHandleAndroidBack?: () => boolean }).__maamHandleAndroidBack =
   (): boolean => {
