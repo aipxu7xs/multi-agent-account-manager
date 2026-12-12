@@ -10394,14 +10394,46 @@ impl SessionManager {
   /// 完整历史仍保存在 store 里（落盘不丢），只是不再整份推给界面。
   const SNAPSHOT_MAX_DIRECT_MESSAGES: usize = 200;
 
+  /// 快照里单条内联附件（`data:` URI）的长度上限。超过就把 url 清空。
+  ///
+  /// 实测有一条消息的 `media` 就 42 MB（6 张图片各约 7 MB 的 base64），
+  /// 随快照全量推给 WebView 后 JS 堆膨胀到 1.5 GB —— 主界面直接卡死。
+  const SNAPSHOT_MAX_INLINE_MEDIA_CHARS: usize = 256 * 1024;
+
+  fn trim_media_for_snapshot(
+    media: &[crate::storage::GroupMediaAttachment],
+  ) -> Vec<crate::storage::GroupMediaAttachment> {
+    media
+      .iter()
+      .map(|item| {
+        let mut out = item.clone();
+        if out.url.len() > Self::SNAPSHOT_MAX_INLINE_MEDIA_CHARS {
+          // 只丢掉内联数据本身，保留类型 / 文件名，界面仍能显示占位与名称。
+          out.url = String::new();
+          if out.size_bytes.is_none() {
+            out.size_bytes = Some(item.url.len() as u64);
+          }
+        }
+        out
+      })
+      .collect()
+  }
+
   fn trim_messages_for_snapshot(
     messages: &[crate::storage::GroupChatMessage],
   ) -> Vec<crate::storage::GroupChatMessage> {
     let max = Self::SNAPSHOT_MAX_DIRECT_MESSAGES;
-    if messages.len() <= max {
-      return messages.to_vec();
-    }
-    messages[messages.len() - max..].to_vec()
+    let start = messages.len().saturating_sub(max);
+    messages[start..]
+      .iter()
+      .map(|msg| {
+        let mut out = msg.clone();
+        if !msg.media.is_empty() {
+          out.media = Self::trim_media_for_snapshot(&msg.media);
+        }
+        out
+      })
+      .collect()
   }
 
   fn trim_direct_chats_for_snapshot(
