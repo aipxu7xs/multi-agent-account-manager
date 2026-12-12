@@ -1313,14 +1313,115 @@ const ICON_HISTORY = `<svg width="13" height="13" viewBox="0 0 24 24" fill="none
 const ICON_NOTEBOOK = `<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/><line x1="8" y1="7" x2="16" y2="7"/><line x1="8" y1="11" x2="16" y2="11"/></svg>`;
 const ICON_NOTEBOOK_SM = `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/><line x1="8" y1="7" x2="15" y2="7"/></svg>`;
 
-const CUSTOM_SITE_PRESETS: Array<{ name: string; shortName: string; entryUrl: string; allowedHosts: string }> = [
-  { name: "ChatGPT", shortName: "GPT", entryUrl: "https://chatgpt.com/", allowedHosts: "auth.openai.com, openai.com" },
-  { name: "Claude", shortName: "Claude", entryUrl: "https://claude.ai/", allowedHosts: "accounts.google.com" },
-  { name: "Gemini", shortName: "Gemini", entryUrl: "https://gemini.google.com/", allowedHosts: "accounts.google.com" },
-  { name: "DeepSeek", shortName: "DS", entryUrl: "https://chat.deepseek.com/", allowedHosts: "" },
-  { name: "Kimi", shortName: "Kimi", entryUrl: "https://kimi.moonshot.cn/", allowedHosts: "kimi.com" },
-  { name: "Grok", shortName: "Grok", entryUrl: "https://grok.com/", allowedHosts: "x.ai, accounts.x.ai" },
+type CustomSiteCategory = "global" | "cn" | "code" | "media";
+
+type CustomSitePreset = {
+  name: string;
+  shortName: string;
+  entryUrl: string;
+  allowedHosts: string;
+  category: CustomSiteCategory;
+};
+
+const CUSTOM_SITE_PRESETS: readonly CustomSitePreset[] = [
+  // global（国际通用）
+  { name: "ChatGPT", shortName: "GPT", entryUrl: "https://chatgpt.com/", allowedHosts: "auth.openai.com, openai.com", category: "global" },
+  { name: "Claude", shortName: "Claude", entryUrl: "https://claude.ai/", allowedHosts: "accounts.google.com", category: "global" },
+  { name: "Gemini", shortName: "Gemini", entryUrl: "https://gemini.google.com/", allowedHosts: "accounts.google.com", category: "global" },
+  { name: "Grok", shortName: "Grok", entryUrl: "https://grok.com/", allowedHosts: "x.ai, accounts.x.ai", category: "global" },
+  { name: "Copilot", shortName: "Copilot", entryUrl: "https://copilot.microsoft.com/", allowedHosts: "login.microsoftonline.com, login.live.com", category: "global" },
+  { name: "Perplexity", shortName: "Perplexity", entryUrl: "https://www.perplexity.ai/", allowedHosts: "accounts.google.com", category: "global" },
+  { name: "Poe", shortName: "Poe", entryUrl: "https://poe.com/", allowedHosts: "accounts.google.com", category: "global" },
+  { name: "Mistral", shortName: "Mistral", entryUrl: "https://chat.mistral.ai/", allowedHosts: "", category: "global" },
+  { name: "Meta AI", shortName: "Meta", entryUrl: "https://www.meta.ai/", allowedHosts: "", category: "global" },
+  { name: "You.com", shortName: "You", entryUrl: "https://you.com/", allowedHosts: "accounts.google.com", category: "global" },
+  // cn（国内）
+  { name: "DeepSeek", shortName: "DS", entryUrl: "https://chat.deepseek.com/", allowedHosts: "", category: "cn" },
+  { name: "Kimi", shortName: "Kimi", entryUrl: "https://kimi.moonshot.cn/", allowedHosts: "kimi.com", category: "cn" },
+  { name: "千问 Qwen", shortName: "千问", entryUrl: "https://qwen.ai/", allowedHosts: "accounts.google.com", category: "cn" },
+  { name: "智谱清言", shortName: "清言", entryUrl: "https://chatglm.cn/", allowedHosts: "", category: "cn" },
+  { name: "文心一言", shortName: "文心", entryUrl: "https://yiyan.baidu.com/", allowedHosts: "passport.baidu.com", category: "cn" },
+  { name: "讯飞星火", shortName: "星火", entryUrl: "https://xinghuo.xfyun.cn/", allowedHosts: "", category: "cn" },
+  { name: "腾讯元宝", shortName: "元宝", entryUrl: "https://yuanbao.tencent.com/", allowedHosts: "", category: "cn" },
+  { name: "海螺 AI", shortName: "海螺", entryUrl: "https://hailuoai.com/", allowedHosts: "", category: "cn" },
+  { name: "秘塔 AI 搜索", shortName: "秘塔", entryUrl: "https://metaso.cn/", allowedHosts: "", category: "cn" },
+  { name: "跃问", shortName: "跃问", entryUrl: "https://yuewen.cn/", allowedHosts: "", category: "cn" },
+  // code（编程向）
+  { name: "GitHub Copilot", shortName: "Copilot", entryUrl: "https://github.com/copilot", allowedHosts: "github.com", category: "code" },
+  { name: "Cursor", shortName: "Cursor", entryUrl: "https://cursor.com/", allowedHosts: "accounts.google.com, github.com", category: "code" },
+  { name: "v0", shortName: "v0", entryUrl: "https://v0.app/", allowedHosts: "", category: "code" },
+  { name: "Bolt", shortName: "Bolt", entryUrl: "https://bolt.new/", allowedHosts: "", category: "code" },
+  { name: "Replit", shortName: "Replit", entryUrl: "https://replit.com/", allowedHosts: "accounts.google.com, github.com", category: "code" },
+  // media（图像 / 视频）
+  { name: "Midjourney", shortName: "MJ", entryUrl: "https://www.midjourney.com/", allowedHosts: "accounts.google.com", category: "media" },
+  { name: "即梦", shortName: "即梦", entryUrl: "https://jimeng.jianying.com/", allowedHosts: "", category: "media" },
+  { name: "可灵", shortName: "可灵", entryUrl: "https://klingai.com/", allowedHosts: "", category: "media" },
 ];
+
+const CUSTOM_SITE_CATEGORY_TABS: ReadonlyArray<{ id: CustomSiteCategory | "all"; label: string }> = [
+  { id: "all", label: "全部" },
+  { id: "global", label: "国际" },
+  { id: "cn", label: "国内" },
+  { id: "code", label: "编程" },
+  { id: "media", label: "图像" },
+];
+
+let customSitePresetCategory: CustomSiteCategory | "all" = "all";
+let customSitePresetQuery = "";
+
+function filteredCustomSitePresets(): Array<{ preset: CustomSitePreset; index: number }> {
+  const query = customSitePresetQuery.trim().toLowerCase();
+  return CUSTOM_SITE_PRESETS.map((preset, index) => ({ preset, index })).filter(({ preset }) => {
+    if (customSitePresetCategory !== "all" && preset.category !== customSitePresetCategory) return false;
+    if (!query) return true;
+    return (
+      preset.name.toLowerCase().includes(query) || preset.shortName.toLowerCase().includes(query)
+    );
+  });
+}
+
+function customSitePresetChipsHtml(saving: boolean): string {
+  const items = filteredCustomSitePresets();
+  if (items.length === 0) {
+    return `<div class="custom-site-preset-empty">${tHtml("没有匹配的预设，可以直接在下面手动填写")}</div>`;
+  }
+  return items
+    .map(
+      ({ preset, index }) =>
+        `<button class="preset-chip" data-custom-site-preset="${index}" type="button" title="${escapeHtml(preset.entryUrl)}" ${saving ? "disabled" : ""}>${escapeHtml(preset.name)}</button>`
+    )
+    .join("");
+}
+
+function bindCustomSitePresetChips(): void {
+  document.querySelectorAll<HTMLButtonElement>("[data-custom-site-preset]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      if (modal.kind !== "custom-provider" || modal.saving) return;
+      const idx = Number(btn.dataset.customSitePreset ?? "-1");
+      const preset = CUSTOM_SITE_PRESETS[idx];
+      if (!preset) return;
+      modal.nameDraft = preset.name;
+      modal.shortNameDraft = preset.shortName;
+      modal.entryUrlDraft = preset.entryUrl;
+      modal.allowedHostsDraft = preset.allowedHosts;
+      modal.error = undefined;
+      render();
+    });
+  });
+}
+
+// 分类切换与搜索只重绘预设区，避免整页 render 抢走搜索框焦点。
+function paintCustomSitePresets(): void {
+  if (modal.kind !== "custom-provider") return;
+  document.querySelectorAll<HTMLButtonElement>("[data-custom-site-category]").forEach((btn) => {
+    const active = (btn.dataset.customSiteCategory ?? "all") === customSitePresetCategory;
+    btn.classList.toggle("is-active", active);
+    btn.setAttribute("aria-selected", active ? "true" : "false");
+  });
+  const host = document.querySelector<HTMLElement>("#custom-site-preset-chips");
+  if (host) host.innerHTML = customSitePresetChipsHtml(Boolean(modal.saving));
+  bindCustomSitePresetChips();
+}
 
 function customProviderBadgeColor(providerId: string): string {
   const palette = ["#2563eb", "#7c3aed", "#059669", "#d97706", "#db2777", "#0891b2"];
@@ -1865,14 +1966,15 @@ type CueLoginBrowserOption = {
   label: string;
   detail: string;
   available: boolean;
+  /** 该浏览器默认配置里已登录的显示名；isolated:* 恒为 undefined。 */
+  loggedInAs?: string | null;
 };
 
 const DEFAULT_CUE_LOGIN_MODE = "isolated:Google Chrome";
 
-/** cueLoginMode 是新增设置项，types.ts 里的 AppSettings 尚未声明，这里做窄化读取。 */
+/** cueLoginMode 是设置项，老快照里可能缺失，缺失时退回默认值。 */
 function readCueLoginMode(settings: ManagerSnapshot["settings"] | undefined | null): string {
-  const raw = (settings as (ManagerSnapshot["settings"] & { cueLoginMode?: string }) | undefined)
-    ?.cueLoginMode;
+  const raw = settings?.cueLoginMode;
   const clean = typeof raw === "string" ? raw.trim() : "";
   return clean || DEFAULT_CUE_LOGIN_MODE;
 }
@@ -1899,6 +2001,129 @@ function cueLoginOptionDetail(option: CueLoginBrowserOption): string {
   if (option.id.startsWith("isolated:")) return t("每个账号一份独立配置，多账号 Cookie 互不覆盖");
   if (name === "Safari") return t("不支持独立配置，只能打开新标签页");
   return t("复用当前已打开的窗口，只新开标签页（不隔离配置）");
+}
+
+/** 登录卡片用的浏览器列表缓存：后端要读各浏览器的 Local State，短时间内复用同一份结果。 */
+const CUE_CARD_OPTIONS_TTL_MS = 30_000;
+let cueCardLoginOptions: CueLoginBrowserOption[] | null = null;
+let cueCardLoginOptionsError: string | null = null;
+let cueCardLoginOptionsAt = 0;
+let cueCardLoginOptionsInflight = false;
+
+/** 拉取登录卡片用的浏览器列表（含「已登录谁」），失败也只是显示不了，不影响登录。 */
+function ensureCueCardLoginOptions(force = false): void {
+  if (cueCardLoginOptionsInflight) return;
+  if (
+    !force &&
+    cueCardLoginOptions !== null &&
+    Date.now() - cueCardLoginOptionsAt < CUE_CARD_OPTIONS_TTL_MS
+  ) {
+    return;
+  }
+  cueCardLoginOptionsInflight = true;
+  invoke<CueLoginBrowserOption[]>("cue_login_browser_options")
+    .then((list) => {
+      cueCardLoginOptions = list;
+      cueCardLoginOptionsError = null;
+      cueCardLoginOptionsAt = Date.now();
+    })
+    .catch((err) => {
+      cueCardLoginOptions = [];
+      cueCardLoginOptionsError = String(err);
+      cueCardLoginOptionsAt = Date.now();
+    })
+    .finally(() => {
+      cueCardLoginOptionsInflight = false;
+      render();
+    });
+}
+
+/** 登录卡片里改选浏览器：立即持久化到 cue_login_mode，并同步设置弹窗与快照。 */
+async function applyCueLoginModeFromCard(modeId: string): Promise<void> {
+  const settings = snapshot?.settings;
+  if (!settings) return;
+  if (modal.kind === "settings") {
+    // 设置弹窗里的下拉读的是同一份 cue_login_mode，保持两边一致。
+    modal.cueLoginMode = modeId;
+  }
+  if (modeId === readCueLoginMode(settings)) return;
+  const saved = await callCommand("update_app_settings", {
+    minimizeToTray: Boolean(settings.minimizeToTray),
+    globalShortcut: settings.globalShortcut ?? "",
+    cueLoginMode: modeId,
+  });
+  if (saved) {
+    // 「已登录 / 上次使用」标记随设置变化，下次渲染重新取一次。
+    cueCardLoginOptionsAt = 0;
+  }
+  render();
+}
+
+/**
+ * Cue 登录卡片顶部的「用哪个浏览器登录」选择器。
+ *
+ * 新增账号和重新授权走的是同一张卡片，所以两条路径共用这一段。
+ */
+function renderCueLoginModePicker(state: ManagerSnapshot): string {
+  // 移动端没有本机浏览器可选，与设置里的「Cue 登录方式」保持一致地隐藏。
+  if (isMobilePlatform(state.platform)) return "";
+  const current = readCueLoginMode(state.settings);
+  const options = cueCardLoginOptions;
+  const headHtml = `
+    <div class="cue-login-picker-head">
+      <span class="cue-login-picker-title">${tHtml("用哪个浏览器登录")}</span>
+      <span class="cue-login-picker-hint">${tHtml("改选后立即生效，下次沿用")}</span>
+    </div>`;
+  if (options === null) {
+    return `
+      <div class="cue-login-picker">
+        ${headHtml}
+        <div class="modal-hint">${cueCardLoginOptionsError ? escapeHtml(tBackend(cueCardLoginOptionsError)) : tHtml("正在读取本机可用的浏览器…")}</div>
+      </div>`;
+  }
+  const rows: CueLoginBrowserOption[] = options.some((opt) => opt.id === current)
+    ? options
+    : [
+        ...options,
+        { id: current, label: t("{0}（不可用）", current), detail: "", available: false },
+      ];
+  const optionHtml = rows
+    .map((opt) => {
+      const parts = [cueLoginOptionLabel(opt)];
+      if (!opt.available) parts.push(t("（未安装）").trim());
+      if (opt.loggedInAs) parts.push(t("· 已登录 {0}", opt.loggedInAs));
+      if (opt.id === current) parts.push(t("· 上次使用"));
+      return `<option value="${escapeHtml(opt.id)}" ${opt.id === current ? "selected" : ""} ${opt.available ? "" : "disabled"}>${escapeHtml(parts.join(" "))}</option>`;
+    })
+    .join("");
+  const selected = rows.find((opt) => opt.id === current) ?? null;
+  const selectedWarn = Boolean(selected?.loggedInAs);
+  const hints: string[] = [];
+  if (selected) hints.push(cueLoginOptionDetail(selected));
+  if (selectedWarn && selected?.loggedInAs) {
+    hints.push(t("这个浏览器里已经登录 {0}，继续很可能又登进同一个号。", selected.loggedInAs));
+  }
+  const warnRows = options.filter((opt) => Boolean(opt.loggedInAs));
+  const warnHtml =
+    warnRows.length > 0
+      ? `<div class="cue-login-picker-warns">
+          ${warnRows
+            .map(
+              (opt) =>
+                `<div class="cue-login-picker-warn is-warn"><span class="cue-login-picker-warn-label">${escapeHtml(cueLoginOptionLabel(opt))}</span><span class="cue-login-picker-warn-tag">${escapeHtml(t("· 已登录 {0}", opt.loggedInAs ?? ""))}</span></div>`
+            )
+            .join("")}
+        </div>`
+      : "";
+  return `
+    <div class="cue-login-picker">
+      ${headHtml}
+      <select id="cue-login-mode-select" class="modal-input setting-select cue-login-picker-select ${selectedWarn ? "is-warn" : ""}" ${cueStageBusy ? "disabled" : ""} aria-label="${tHtml("用哪个浏览器登录")}">
+        ${optionHtml}
+      </select>
+      ${hints.map((hint) => `<div class="modal-hint">${escapeHtml(hint)}</div>`).join("")}
+      ${warnHtml}
+    </div>`;
 }
 
 function syncAndroidDocumentZoom(zoomPercent: number): void {
@@ -8514,12 +8739,18 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
         <div class="modal-card group-knowledge-modal-card">
           <div class="modal-title">${tHtml("自定义隔离网页站点")}</div>
           <div class="modal-desc">${tHtml("添加任意 AI 网站（需 HTTPS），享受多号 Cookie 隔离与独立代理路由。")}</div>
-          <div class="skill-presets-row custom-site-presets">
-            <span class="skill-presets-label">${tHtml("常用站点预设：")}</span>
-            ${CUSTOM_SITE_PRESETS.map(
-              (preset, idx) =>
-                `<button class="preset-chip" data-custom-site-preset="${idx}" type="button" ${saving ? "disabled" : ""}>${escapeHtml(preset.name)}</button>`
-            ).join("")}
+          <div class="custom-site-presets" id="custom-site-presets">
+            <div class="custom-site-preset-head">
+              <span class="skill-presets-label">${tHtml("常用站点预设：")}</span>
+              <div class="custom-site-preset-cats" role="tablist" aria-label="${tHtml("预设分类")}">
+                ${CUSTOM_SITE_CATEGORY_TABS.map((tab) => {
+                  const active = tab.id === customSitePresetCategory;
+                  return `<button class="custom-site-cat-chip${active ? " is-active" : ""}" data-custom-site-category="${tab.id}" role="tab" aria-selected="${active ? "true" : "false"}" type="button">${tHtml(tab.label)}</button>`;
+                }).join("")}
+              </div>
+            </div>
+            <input id="custom-site-preset-search" class="modal-input custom-site-preset-search" type="search" autocomplete="off" spellcheck="false" placeholder="${tHtml("搜索预设站点（名称或简称）")}" value="${escapeHtml(customSitePresetQuery)}" ${saving ? "disabled" : ""} />
+            <div class="custom-site-preset-chips" id="custom-site-preset-chips">${customSitePresetChipsHtml(saving)}</div>
           </div>
           <div class="skill-editor-box">
             <div class="sync-inline-row">
@@ -9987,6 +10218,8 @@ type DirectShellConfig = {
   quotaPillHtml?: string;
   limitBannerHtml?: string;
   cueAgentBarHtml?: string;
+  /** Cue 登录卡片顶部的浏览器选择器（重新授权时也用它）。 */
+  cueLoginPickerHtml?: string;
   extraHeaderActionsHtml: string;
   drawerHtml?: string;
   emptyTitle: string;
@@ -10448,6 +10681,7 @@ function renderDirectChatShell(state: ManagerSnapshot, cfg: DirectShellConfig): 
   return `
     <${wrapTag} class="${wrapClass}" data-direct-provider="${escapeHtml(cfg.providerId)}" data-cue-uuid="${escapeHtml(cfg.uuid)}">
       ${headerHtml}
+      ${cfg.cueLoginPickerHtml ?? ""}
       ${cfg.cueAgentBarHtml ?? ""}
       ${
         directSearchOpen
@@ -10741,6 +10975,7 @@ function renderNativeDirectStageCard(
       quotaPillHtml,
       limitBannerHtml,
       cueAgentBarHtml,
+      cueLoginPickerHtml: isCue ? renderCueLoginModePicker(state) : undefined,
       extraHeaderActionsHtml: extraActions,
       drawerHtml:
         isCue && cueShowTokenPaste
@@ -10940,6 +11175,7 @@ function renderNativeDirectStageCard(
         ${effectiveProxy ? `<div class="modal-hint">${tHtml("协议代理：")}<code>${escapeHtml(effectiveProxy)}</code></div>` : ""}
       </div>
       ${cueStageError ? `<div class="update-error-box" role="alert">${escapeHtml(tBackend(cueStageError))}</div>` : ""}
+      ${isCue ? renderCueLoginModePicker(state) : ""}
       ${primaryActions}
       ${pasteSection}
       <div class="cue-stage-danger-row"><button class="mini-link-btn danger" data-provider-id="${escapeHtml(acc.providerId)}" data-remove-uuid="${escapeHtml(acc.uuid)}" type="button">${tHtml("移除该账号")}</button></div>
@@ -11003,6 +11239,7 @@ function renderRightStage(state: ManagerSnapshot, provider: ProviderInfo): strin
               <div class="placeholder-desc">${tHtml("请在默认浏览器中选择 Google 账号并确认返回「user」，授权完成后将自动接入原生协议单聊。")}</div>
               <div class="progress-track"><div class="progress-bar"></div></div>
               ${cueStageError ? `<div class="update-error-box" role="alert">${escapeHtml(tBackend(cueStageError))}</div>` : ""}
+              ${renderCueLoginModePicker(state)}
               <div class="cue-stage-actions">
                 <button id="cue-cancel-waiting-btn" class="btn primary" type="button">${tHtml("返回登录页")}</button>
                 <button id="cue-toggle-paste-btn" class="btn" type="button">${tHtml("粘贴 Token")}</button>
@@ -12460,6 +12697,7 @@ function render(): void {
     "mobile-messages-search",
     "mobile-contact-search",
     "desktop-search-input",
+    "custom-site-preset-search",
     "custom-site-name",
     "custom-site-short",
     "custom-site-url",
@@ -16600,6 +16838,21 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
       });
     });
 
+    const cueLoginModeSelects = document.querySelectorAll<HTMLSelectElement>(
+      "#cue-login-mode-select"
+    );
+    if (cueLoginModeSelects.length > 0) {
+      // 卡片出现了才去读浏览器列表（含「已登录谁」），读失败只是少个提示。
+      ensureCueCardLoginOptions();
+      cueLoginModeSelects.forEach((select) => {
+        select.addEventListener("change", () => {
+          const next = select.value.trim();
+          if (!next) return;
+          void applyCueLoginModeFromCard(next);
+        });
+      });
+    }
+
     document.querySelector("#cue-browser-login-btn")?.addEventListener("click", () => {
       void runCueStageAction(async () => {
         snapshot = await invoke<ManagerSnapshot>("start_cue_browser_login", {
@@ -19436,19 +19689,20 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
     });
   });
 
-  document.querySelectorAll<HTMLButtonElement>("[data-custom-site-preset]").forEach((btn) => {
+  bindCustomSitePresetChips();
+  document.querySelectorAll<HTMLButtonElement>("[data-custom-site-category]").forEach((btn) => {
     btn.addEventListener("click", () => {
       if (modal.kind !== "custom-provider" || modal.saving) return;
-      const idx = Number(btn.dataset.customSitePreset ?? "-1");
-      const preset = CUSTOM_SITE_PRESETS[idx];
-      if (!preset) return;
-      modal.nameDraft = preset.name;
-      modal.shortNameDraft = preset.shortName;
-      modal.entryUrlDraft = preset.entryUrl;
-      modal.allowedHostsDraft = preset.allowedHosts;
-      modal.error = undefined;
-      render();
+      const next = btn.dataset.customSiteCategory;
+      customSitePresetCategory =
+        next === "global" || next === "cn" || next === "code" || next === "media" ? next : "all";
+      paintCustomSitePresets();
     });
+  });
+  document.querySelector<HTMLInputElement>("#custom-site-preset-search")?.addEventListener("input", (ev) => {
+    if (modal.kind !== "custom-provider") return;
+    customSitePresetQuery = (ev.currentTarget as HTMLInputElement).value;
+    paintCustomSitePresets();
   });
   document.querySelector<HTMLInputElement>("#custom-site-name")?.addEventListener("input", (ev) => {
     if (modal.kind === "custom-provider") modal.nameDraft = (ev.currentTarget as HTMLInputElement).value;

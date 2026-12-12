@@ -214,10 +214,110 @@ pub struct CueBrowserOption {
   pub detail: String,
   /// 未安装时仍返回，前端置灰。
   pub available: bool,
+  /// 该浏览器「默认配置」里已经登录的显示名（读不到就是 None）。
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub logged_in_as: Option<String>,
 }
 
 fn cue_app_installed<F: Fn(&str) -> bool>(installed: &F, path: &str) -> bool {
   installed(path)
+}
+
+/// Chromium 系浏览器「默认配置」里 `Local State` 的相对路径（相对 `~/Library/Application Support`）。
+///
+/// 表里没有的 App（例如 Safari）读不到已登录态，直接返回 None。
+const CUE_LOCAL_STATE_RELATIVE_PATHS: &[(&str, &str)] = &[
+  ("Google Chrome", "Google/Chrome/Local State"),
+  ("Microsoft Edge", "Microsoft Edge/Local State"),
+  ("Brave Browser", "BraveSoftware/Brave-Browser/Local State"),
+  ("Chromium", "Chromium/Local State"),
+];
+
+/// Chromium 系浏览器存放 `Local State` 的根目录；拿不到 HOME 就返回 None（不报错）。
+fn cue_user_data_root() -> Option<std::path::PathBuf> {
+  let home = std::env::var_os("HOME")?;
+  if home.is_empty() {
+    return None;
+  }
+  Some(
+    std::path::PathBuf::from(home)
+      .join("Library")
+      .join("Application Support"),
+  )
+}
+
+/// 从 `Local State` 的 JSON 文本里取已登录账号：`user_name` 优先，回退 `gaia_name`。
+///
+/// 解析失败、字段缺失、值全为空都返回 None，绝不 panic。
+pub fn cue_logged_in_from_local_state(text: &str) -> Option<String> {
+  let value: serde_json::Value = serde_json::from_str(text).ok()?;
+  let cache = value.get("profile")?.get("info_cache")?.as_object()?;
+  let mut fallback: Option<String> = None;
+  for entry in cache.values() {
+    let user_name = entry
+      .get("user_name")
+      .and_then(|v| v.as_str())
+      .map(str::trim)
+      .filter(|s| !s.is_empty());
+    if let Some(name) = user_name {
+      return Some(name.to_string());
+    }
+    if fallback.is_none() {
+      fallback = entry
+        .get("gaia_name")
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
+    }
+  }
+  fallback
+}
+
+/// 读某个浏览器「默认配置」里已登录的显示名。
+///
+/// `root` 是 `Local State` 的根目录（生产环境是 `~/Library/Application Support`，测试传临时目录）。
+/// 文件不存在、无权限、JSON 非法都返回 None，任何失败都不能让调用方失败。
+pub fn cue_logged_in_for_app_in(root: &std::path::Path, app: &str) -> Option<String> {
+  let relative = CUE_LOCAL_STATE_RELATIVE_PATHS
+    .iter()
+    .find(|(name, _)| *name == app)
+    .map(|(_, relative)| *relative)?;
+  let text = std::fs::read_to_string(root.join(relative)).ok()?;
+  cue_logged_in_from_local_state(&text)
+}
+
+/// 按 `cue_login_mode` 的取值读「这个浏览器里已经登的是谁」。
+///
+/// `isolated:*` 每次都是全新配置，恒为 None 且**不做任何磁盘 IO**；
+/// `system_default` 退化成「依次尝试已安装的 Chromium 系，返回第一个读到的账号」。
+pub fn cue_logged_in_for_mode_in<F>(
+  root: Option<&std::path::Path>,
+  installed: &F,
+  mode: &str,
+) -> Option<String>
+where
+  F: Fn(&str) -> bool,
+{
+  let trimmed = mode.trim();
+  if trimmed.starts_with("isolated:") {
+    return None;
+  }
+  if let Some(app) = trimmed.strip_prefix("browser:") {
+    return cue_logged_in_for_app_in(root?, app.trim());
+  }
+  if trimmed.eq_ignore_ascii_case(CUE_LOGIN_MODE_SYSTEM_DEFAULT) {
+    let root = root?;
+    for (path, name) in CUE_CHROMIUM_APPS {
+      if !cue_app_installed(installed, path) {
+        continue;
+      }
+      if let Some(found) = cue_logged_in_for_app_in(root, name) {
+        return Some(found);
+      }
+    }
+  }
+  None
 }
 
 /// 枚举可选的 Cue 登录方式（真实探测本机 `/Applications`）。
@@ -230,6 +330,17 @@ pub fn cue_browser_options_with<F>(installed: F) -> Vec<CueBrowserOption>
 where
   F: Fn(&str) -> bool,
 {
+  cue_browser_options_with_root(installed, cue_user_data_root().as_deref())
+}
+
+/// 枚举可选的 Cue 登录方式；`root` 决定去哪里读「已登录」信息（None 表示不读磁盘）。
+pub fn cue_browser_options_with_root<F>(
+  installed: F,
+  root: Option<&std::path::Path>,
+) -> Vec<CueBrowserOption>
+where
+  F: Fn(&str) -> bool,
+{
   let mut out = Vec::new();
   for (path, name) in CUE_CHROMIUM_APPS {
     let available = cue_app_installed(&installed, path);
@@ -238,12 +349,15 @@ where
       label: format!("独占实例 · {name}"),
       detail: "每个账号一份独立配置，多账号 Cookie 互不覆盖".to_string(),
       available,
+      // 隔离实例永远是全新配置，不需要读磁盘。
+      logged_in_as: None,
     });
     out.push(CueBrowserOption {
       id: format!("browser:{name}"),
       label: format!("已开浏览器 · {name}"),
       detail: "复用当前已打开的窗口，只新开标签页（不隔离配置）".to_string(),
       available,
+      logged_in_as: root.and_then(|base| cue_logged_in_for_app_in(base, name)),
     });
   }
   for (path, name) in CUE_BROWSER_ONLY_APPS {
@@ -252,6 +366,7 @@ where
       label: format!("已开浏览器 · {name}"),
       detail: "不支持独立配置，只能打开新标签页".to_string(),
       available: cue_app_installed(&installed, path),
+      logged_in_as: root.and_then(|base| cue_logged_in_for_app_in(base, name)),
     });
   }
   out.push(CueBrowserOption {
@@ -259,6 +374,7 @@ where
     label: "系统默认浏览器".to_string(),
     detail: "交给系统决定，通常是当前的默认浏览器".to_string(),
     available: true,
+    logged_in_as: cue_logged_in_for_mode_in(root, &installed, CUE_LOGIN_MODE_SYSTEM_DEFAULT),
   });
   out
 }
@@ -5223,6 +5339,138 @@ mod tests {
         .count(),
       1
     );
+  }
+
+  /// 造一个临时 `Application Support` 根目录（每个用例独立，避免相互干扰）。
+  fn cue_temp_user_data_root(tag: &str) -> std::path::PathBuf {
+    let dir = std::env::temp_dir().join(format!(
+      "maam-cue-local-state-{tag}-{}",
+      uuid::Uuid::new_v4()
+    ));
+    std::fs::create_dir_all(&dir).expect("创建临时目录");
+    dir
+  }
+
+  /// 在临时根目录下写入某个浏览器的 `Local State`。
+  fn write_cue_local_state(root: &std::path::Path, relative: &str, body: &str) {
+    let path = root.join(relative);
+    if let Some(parent) = path.parent() {
+      std::fs::create_dir_all(parent).expect("创建 Local State 目录");
+    }
+    std::fs::write(&path, body).expect("写入 Local State");
+  }
+
+  const CHROME_LOCAL_STATE_RELATIVE: &str = "Google/Chrome/Local State";
+
+  #[test]
+  fn cue_logged_in_reads_user_name_from_local_state() {
+    let root = cue_temp_user_data_root("user-name");
+    write_cue_local_state(
+      &root,
+      CHROME_LOCAL_STATE_RELATIVE,
+      r#"{
+        "profile": {
+          "info_cache": {
+            "Default": {
+              "user_name": "m1876xxxx@gmail.com",
+              "gaia_name": "Mister M"
+            }
+          }
+        }
+      }"#,
+    );
+    assert_eq!(
+      cue_logged_in_for_app_in(&root, "Google Chrome").as_deref(),
+      Some("m1876xxxx@gmail.com")
+    );
+    // system_default 退化成「已安装的 Chromium 系里第一个读到的账号」。
+    assert_eq!(
+      cue_logged_in_for_mode_in(Some(&root), &installed_chrome_only, CUE_LOGIN_MODE_SYSTEM_DEFAULT)
+        .as_deref(),
+      Some("m1876xxxx@gmail.com")
+    );
+    let _ = std::fs::remove_dir_all(&root);
+  }
+
+  #[test]
+  fn cue_logged_in_falls_back_to_gaia_name() {
+    let root = cue_temp_user_data_root("gaia-name");
+    write_cue_local_state(
+      &root,
+      CHROME_LOCAL_STATE_RELATIVE,
+      r#"{
+        "profile": {
+          "info_cache": {
+            "Profile 1": { "user_name": "   " },
+            "Profile 2": { "gaia_name": "Second Person" }
+          }
+        }
+      }"#,
+    );
+    assert_eq!(
+      cue_logged_in_for_app_in(&root, "Google Chrome").as_deref(),
+      Some("Second Person")
+    );
+    let _ = std::fs::remove_dir_all(&root);
+  }
+
+  #[test]
+  fn cue_logged_in_returns_none_for_missing_or_broken_local_state() {
+    let root = cue_temp_user_data_root("broken");
+    // 文件不存在：None，不 panic。
+    assert_eq!(cue_logged_in_for_app_in(&root, "Google Chrome"), None);
+    // JSON 非法：None，不 panic。
+    write_cue_local_state(&root, CHROME_LOCAL_STATE_RELATIVE, "{ not json");
+    assert_eq!(cue_logged_in_for_app_in(&root, "Google Chrome"), None);
+    // 结构对但没有 info_cache：None。
+    write_cue_local_state(&root, CHROME_LOCAL_STATE_RELATIVE, r#"{"profile":{}}"#);
+    assert_eq!(cue_logged_in_for_app_in(&root, "Google Chrome"), None);
+    // 表里没有的 App（Safari / Arc 之外的未知名）一律 None。
+    assert_eq!(cue_logged_in_for_app_in(&root, "Safari"), None);
+    // 根目录为 None 时不做任何 IO，直接 None。
+    assert_eq!(
+      cue_logged_in_for_mode_in(None, &installed_chrome_only, "browser:Google Chrome"),
+      None
+    );
+    let _ = std::fs::remove_dir_all(&root);
+  }
+
+  #[test]
+  fn cue_isolated_options_never_report_logged_in_state() {
+    let root = cue_temp_user_data_root("isolated");
+    write_cue_local_state(
+      &root,
+      CHROME_LOCAL_STATE_RELATIVE,
+      r#"{"profile":{"info_cache":{"Default":{"user_name":"someone@gmail.com"}}}}"#,
+    );
+    let options = cue_browser_options_with_root(installed_chrome_only, Some(&root));
+    let isolated: Vec<_> = options
+      .iter()
+      .filter(|o| o.id.starts_with("isolated:"))
+      .collect();
+    assert!(!isolated.is_empty());
+    for option in isolated {
+      assert_eq!(
+        option.logged_in_as, None,
+        "{} 是全新配置，logged_in_as 必须恒为 None",
+        option.id
+      );
+    }
+    let chrome_browser = options
+      .iter()
+      .find(|o| o.id == "browser:Google Chrome")
+      .expect("必须列出 browser:Google Chrome");
+    assert_eq!(
+      chrome_browser.logged_in_as.as_deref(),
+      Some("someone@gmail.com")
+    );
+    // 未安装的浏览器读不到也不报错。
+    let edge_browser = options
+      .iter()
+      .find(|o| o.id == "browser:Microsoft Edge")
+      .expect("未安装的浏览器也要返回");
+    assert_eq!(edge_browser.logged_in_as, None);
+    let _ = std::fs::remove_dir_all(&root);
   }
 
   #[test]

@@ -208,6 +208,8 @@ export interface AppSettings {
   replySoundCustomDataUrl?: string | null;
   notifyOnlyWhenBackground?: boolean;
   aiNoteAccessEnabled?: boolean;
+  /** Cue 登录方式：isolated:* / browser:* / system_default（后端会归一化）。 */
+  cueLoginMode?: string;
   relayProxy?: RelayProxyConfig;
   webdav?: WebDavConfig;
   browserBridge?: BrowserBridgeConfig;

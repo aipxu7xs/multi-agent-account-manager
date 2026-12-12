@@ -1993,3 +1993,159 @@ button.ext-dsh-plugin-row:focus-visible {
   .cmd-palette-item-title { font-size: 13px; }
 }
 
+
+/* ---------- 自定义站点预设目录：分类切换 + 搜索 ---------- */
+.custom-site-presets {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  margin-bottom: 10px;
+}
+
+.custom-site-preset-head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.custom-site-preset-cats {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.custom-site-cat-chip {
+  padding: 2px 9px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--text-muted);
+  font-family: inherit;
+  font-size: 11px;
+  line-height: 17px;
+  cursor: pointer;
+  transition: color 0.14s ease, border-color 0.14s ease, background 0.14s ease;
+}
+
+.custom-site-cat-chip:hover:not(.is-active) {
+  border-color: var(--text-faint);
+  color: var(--text);
+}
+
+.custom-site-cat-chip.is-active {
+  border-color: var(--accent);
+  background: var(--accent-bg);
+  color: var(--accent);
+}
+
+.custom-site-preset-search {
+  width: 100%;
+  height: 30px;
+  font-size: 12px;
+}
+
+.custom-site-preset-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  max-height: 132px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 1px;
+}
+
+.custom-site-preset-chips .preset-chip {
+  padding: 3px 9px;
+  font-size: 11.5px;
+  font-weight: 500;
+}
+
+.custom-site-preset-empty {
+  padding: 4px 0;
+  font-size: 11.5px;
+  line-height: 1.5;
+  color: var(--text-faint);
+}
+
+@media (max-width: 640px) {
+  .custom-site-preset-chips { max-height: 108px; }
+}
+
+/* ---------- Cue 登录卡片：用哪个浏览器登录 ---------- */
+.cue-login-picker {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 8px 0;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-base);
+  background: var(--fill);
+}
+
+.cue-login-picker-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.cue-login-picker-title {
+  color: var(--text);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.cue-login-picker-hint {
+  color: var(--text-faint);
+  font-size: 11px;
+}
+
+.cue-login-picker-select {
+  width: 100%;
+  height: 30px;
+  font-size: 12px;
+}
+
+.cue-login-picker-select.is-warn {
+  border-color: var(--warn);
+  color: var(--warn);
+}
+
+.cue-login-picker .modal-hint {
+  margin: 0;
+}
+
+.cue-login-picker-warns {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.cue-login-picker-warn {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 3px 8px;
+  border-radius: var(--r-sm);
+  font-size: 11.5px;
+  line-height: 1.5;
+}
+
+.cue-login-picker-warn.is-warn {
+  border: 1px solid var(--warn);
+  color: var(--warn);
+}
+
+.cue-login-picker-warn-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cue-login-picker-warn-tag {
+  flex: none;
+  font-weight: 600;
+}

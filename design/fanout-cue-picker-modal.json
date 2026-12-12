@@ -1,0 +1,16 @@
+[
+  {
+    "id": "cue-picker-modal",
+    "brief": "design/task-cue-browser-picker-in-modal.md",
+    "files": ["src-tauri/src/platform.rs", "src-tauri/src/lib.rs", "src/main.ts",
+              "src/antumi.css", "src/locales/en.ts", "src/types.ts"],
+    "constraints": [
+      "只读 Local State 判断已登录态，任何失败必须返回 None，绝不能让命令失败",
+      "isolated:* 选项不做任何磁盘 IO，logged_in_as 恒为 None",
+      "新增 Cue 账号和重新授权两条路径都必须显示选择器",
+      "不要动 CUSTOM_SITE_PRESETS（刚完成的任务）",
+      "不要动 session_manager.rs 的 open_cue_login_page 主流程",
+      "新增中文文案要同步补 src/locales/en.ts"
+    ]
+  }
+]

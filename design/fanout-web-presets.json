@@ -1,0 +1,14 @@
+[
+  {
+    "id": "web-ai-presets",
+    "brief": "design/task-web-ai-presets.md",
+    "files": ["src/main.ts", "src/antumi.css", "src/locales/en.ts"],
+    "constraints": [
+      "只改前端三个文件，绝对不要动 src-tauri 下任何文件",
+      "预设的域名和 allowedHosts 必须照抄工单，不许自己发挥或替换",
+      "原有 6 条预设的 name 和 entryUrl 必须逐字不变",
+      "预设总数必须正好 25 条",
+      "新增中文文案要同步补 src/locales/en.ts"
+    ]
+  }
+]
