@@ -3250,6 +3250,10 @@ function renderDesktopLeftRail(state: ManagerSnapshot): string {
           ${themeIcon(themeMode)}
           <span>${themeLabel(themeMode)}</span>
         </button>
+        <button class="wx-rail-util-btn" data-cmdk-open="1" title="${tHtml("命令面板（{0}）", commandPaletteShortcutLabel())}" type="button">
+          ${ICON_SEARCH}
+          <span>${tHtml("命令")}</span>
+        </button>
         <button id="settings-btn" class="wx-rail-util-btn ${state.globalShortcutError ? "has-warn" : ""}" title="${state.globalShortcutError ? escapeHtml(state.globalShortcutError) : t("托盘常驻与全局快捷键设置")}" type="button">
           ${ICON_SETTINGS}
           <span>${tHtml("设置")}</span>
