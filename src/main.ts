@@ -2064,22 +2064,36 @@ async function applyCueLoginModeFromCard(modeId: string): Promise<void> {
  *
  * 新增账号和重新授权走的是同一张卡片，所以两条路径共用这一段。
  */
-function renderCueLoginModePicker(state: ManagerSnapshot): string {
+function renderCueLoginModePicker(state: ManagerSnapshot, collapsed = false): string {
   // 移动端没有本机浏览器可选，与设置里的「Cue 登录方式」保持一致地隐藏。
   if (isMobilePlatform(state.platform)) return "";
   const current = readCueLoginMode(state.settings);
   const options = cueCardLoginOptions;
+  const currentLabel = (() => {
+    const found = options?.find((opt) => opt.id === current);
+    return found ? cueLoginOptionLabel(found) : current;
+  })();
+  // 已登录时收起成一行摘要，避免长期占着聊天区顶部；点开仍可改。
+  const wrap = (body: string): string =>
+    collapsed
+      ? `<details class="cue-login-picker is-collapsed">
+          <summary class="cue-login-picker-summary">
+            <span class="cue-login-picker-summary-label">${escapeHtml(t("登录浏览器：{0}", currentLabel))}</span>
+            <span class="cue-login-picker-summary-hint">${tHtml("展开修改")}</span>
+          </summary>
+          ${body}
+        </details>`
+      : `<div class="cue-login-picker">${body}</div>`;
   const headHtml = `
     <div class="cue-login-picker-head">
       <span class="cue-login-picker-title">${tHtml("用哪个浏览器登录")}</span>
       <span class="cue-login-picker-hint">${tHtml("改选后立即生效，下次沿用")}</span>
     </div>`;
   if (options === null) {
-    return `
-      <div class="cue-login-picker">
-        ${headHtml}
-        <div class="modal-hint">${cueCardLoginOptionsError ? escapeHtml(tBackend(cueCardLoginOptionsError)) : tHtml("正在读取本机可用的浏览器…")}</div>
-      </div>`;
+    return wrap(
+      `${headHtml}
+        <div class="modal-hint">${cueCardLoginOptionsError ? escapeHtml(tBackend(cueCardLoginOptionsError)) : tHtml("正在读取本机可用的浏览器…")}</div>`,
+    );
   }
   const rows: CueLoginBrowserOption[] = options.some((opt) => opt.id === current)
     ? options
@@ -2115,15 +2129,14 @@ function renderCueLoginModePicker(state: ManagerSnapshot): string {
             .join("")}
         </div>`
       : "";
-  return `
-    <div class="cue-login-picker">
-      ${headHtml}
+  return wrap(
+    `${headHtml}
       <select id="cue-login-mode-select" class="modal-input setting-select cue-login-picker-select ${selectedWarn ? "is-warn" : ""}" ${cueStageBusy ? "disabled" : ""} aria-label="${tHtml("用哪个浏览器登录")}">
         ${optionHtml}
       </select>
       ${hints.map((hint) => `<div class="modal-hint">${escapeHtml(hint)}</div>`).join("")}
-      ${warnHtml}
-    </div>`;
+      ${warnHtml}`,
+  );
 }
 
 function syncAndroidDocumentZoom(zoomPercent: number): void {
@@ -10976,7 +10989,16 @@ function renderNativeDirectStageCard(
       quotaPillHtml,
       limitBannerHtml,
       cueAgentBarHtml,
-      cueLoginPickerHtml: isCue ? renderCueLoginModePicker(state) : undefined,
+      // 登录中展开；已登录且不在授权流程里时收成一行摘要，避免长期占着聊天区顶部，
+      // 但保留入口让用户随时能改（点开就是完整选择器）。
+      cueLoginPickerHtml: isCue
+        ? renderCueLoginModePicker(
+            state,
+            isAuthed &&
+              !cueShowTokenPaste &&
+              state.cueBrowserWaitingUuid !== acc.uuid,
+          )
+        : undefined,
       extraHeaderActionsHtml: extraActions,
       drawerHtml:
         isCue && cueShowTokenPaste
@@ -11176,7 +11198,7 @@ function renderNativeDirectStageCard(
         ${effectiveProxy ? `<div class="modal-hint">${tHtml("协议代理：")}<code>${escapeHtml(effectiveProxy)}</code></div>` : ""}
       </div>
       ${cueStageError ? `<div class="update-error-box" role="alert">${escapeHtml(tBackend(cueStageError))}</div>` : ""}
-      ${isCue ? renderCueLoginModePicker(state) : ""}
+      ${isCue ? renderCueLoginModePicker(state, isAuthed) : ""}
       ${primaryActions}
       ${pasteSection}
       <div class="cue-stage-danger-row"><button class="mini-link-btn danger" data-provider-id="${escapeHtml(acc.providerId)}" data-remove-uuid="${escapeHtml(acc.uuid)}" type="button">${tHtml("移除该账号")}</button></div>

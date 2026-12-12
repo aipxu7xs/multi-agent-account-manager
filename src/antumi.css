@@ -2149,3 +2149,62 @@ button.ext-dsh-plugin-row:focus-visible {
   flex: none;
   font-weight: 600;
 }
+
+/* Cue 登录浏览器选择器：登录完成后收起成一行摘要 */
+.cue-login-picker.is-collapsed {
+  margin: 4px 0 2px;
+  padding: 0;
+  border: 1px solid var(--border-subtle, rgba(127, 127, 127, 0.18));
+  border-radius: 8px;
+  background: transparent;
+}
+
+.cue-login-picker.is-collapsed > .cue-login-picker-summary {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 10px;
+  cursor: pointer;
+  list-style: none;
+  font-size: 11px;
+  color: var(--text-faint);
+  user-select: none;
+}
+
+.cue-login-picker.is-collapsed > .cue-login-picker-summary::-webkit-details-marker {
+  display: none;
+}
+
+.cue-login-picker.is-collapsed > .cue-login-picker-summary::before {
+  content: "▸";
+  font-size: 9px;
+  opacity: 0.7;
+}
+
+.cue-login-picker.is-collapsed[open] > .cue-login-picker-summary::before {
+  content: "▾";
+}
+
+.cue-login-picker-summary-label {
+  flex: 1 1 auto;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cue-login-picker-summary-hint {
+  flex: 0 0 auto;
+  opacity: 0.7;
+}
+
+.cue-login-picker.is-collapsed > .cue-login-picker-head,
+.cue-login-picker.is-collapsed > .cue-login-picker-select,
+.cue-login-picker.is-collapsed > .modal-hint,
+.cue-login-picker.is-collapsed > .cue-login-picker-warns {
+  margin-left: 10px;
+  margin-right: 10px;
+}
+
+.cue-login-picker.is-collapsed > .cue-login-picker-head {
+  padding-top: 6px;
+}
