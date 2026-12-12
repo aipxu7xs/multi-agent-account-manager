@@ -7782,6 +7782,7 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
       <div class="${modalOverlayClass()}" role="dialog" aria-modal="true">
         <div class="modal-card">
           <div class="modal-title">${title}</div>
+          ${creating && targetProviderId === "cue" ? renderCueLoginModePicker(state) : ""}
           <input id="modal-alias-input" class="modal-input" maxlength="60" placeholder="${aliasPlaceholder}" aria-label="${tHtml("备注名称")}" value="${escapeHtml(modal.draft)}" ${saving ? "disabled" : ""} />
           ${supportsProxy ? `
             ${pools.length > 0 ? `
@@ -16838,12 +16839,16 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
       });
     });
 
+    // 注意：判断依据必须是「选择器容器出现了」，不能是「<select> 出现了」。
+    // 第一次渲染时还没拿到选项，此时只渲染「正在读取…」的提示、没有 select；
+    // 若按 select 判断就会永远不去拉取，界面卡在「正在读取本机可用的浏览器…」。
+    if (document.querySelector(".cue-login-picker")) {
+      ensureCueCardLoginOptions();
+    }
     const cueLoginModeSelects = document.querySelectorAll<HTMLSelectElement>(
       "#cue-login-mode-select"
     );
     if (cueLoginModeSelects.length > 0) {
-      // 卡片出现了才去读浏览器列表（含「已登录谁」），读失败只是少个提示。
-      ensureCueCardLoginOptions();
       cueLoginModeSelects.forEach((select) => {
         select.addEventListener("change", () => {
           const next = select.value.trim();
