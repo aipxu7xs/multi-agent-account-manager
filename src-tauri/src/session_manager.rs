@@ -6845,7 +6845,7 @@ impl SessionManager {
       group_chats: locked.store.group_chats.clone(),
       active_group_id: locked.active_group_id.clone(),
       external_agents: locked.store.external_agents.clone(),
-      cue_direct_chats: locked.store.cue_direct_chats.clone(),
+      cue_direct_chats: Self::trim_direct_chats_for_snapshot(&locked.store.cue_direct_chats),
       proxy_pools: locked.store.proxy_pools.clone(),
       account_errors,
       cue_browser_waiting_uuid: locked.cue_browser_waiting_uuid.clone(),
@@ -10386,6 +10386,46 @@ impl SessionManager {
   }
 
   /// 读取 Cue 的 Cookie header：WK store 优先，读不到才回退到落盘 token（cue-fix-c）。
+  /// 快照里每个 Cue 直聊最多带多少条消息。
+  ///
+  /// 真实数据里 `cueDirectChats` 曾累积到 90 MB，而快照是**每次状态变化**都全量
+  /// clone + 序列化推给前端的，前端还会把全部消息渲染进 DOM —— 主界面一度涨到
+  /// 1.5 GB，切会话、点任何东西都不跟手。
+  /// 完整历史仍保存在 store 里（落盘不丢），只是不再整份推给界面。
+  const SNAPSHOT_MAX_DIRECT_MESSAGES: usize = 200;
+
+  fn trim_messages_for_snapshot(
+    messages: &[crate::storage::GroupChatMessage],
+  ) -> Vec<crate::storage::GroupChatMessage> {
+    let max = Self::SNAPSHOT_MAX_DIRECT_MESSAGES;
+    if messages.len() <= max {
+      return messages.to_vec();
+    }
+    messages[messages.len() - max..].to_vec()
+  }
+
+  fn trim_direct_chats_for_snapshot(
+    chats: &[crate::storage::CueDirectChatRecord],
+  ) -> Vec<crate::storage::CueDirectChatRecord> {
+    chats
+      .iter()
+      .map(|chat| {
+        let mut trimmed = chat.clone();
+        trimmed.messages = Self::trim_messages_for_snapshot(&chat.messages);
+        trimmed.archived_topics = chat
+          .archived_topics
+          .iter()
+          .map(|topic| {
+            let mut t = topic.clone();
+            t.messages = Self::trim_messages_for_snapshot(&topic.messages);
+            t
+          })
+          .collect();
+        trimmed
+      })
+      .collect()
+  }
+
   async fn read_cue_cookie_header_for_key(&self, app: &AppHandle, key: &AccountKey) -> Result<String, String> {
     let base_key = base_account_key(key);
     let profile_dir = {
