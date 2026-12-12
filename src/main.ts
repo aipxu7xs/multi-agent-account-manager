@@ -4418,7 +4418,7 @@ function renderPluginMarketView(): string {
         <div class="wx-market-row">
           <div class="wx-market-row-main">
             <div class="wx-market-row-title">
-              <span class="wx-plugin-name">${escapeHtml(it.name)}</span>
+              <span class="wx-plugin-name" title="${escapeHtml(it.name)}">${escapeHtml(it.name)}</span>
               ${it.version ? `<span class="wx-plugin-spec">v${escapeHtml(it.version)}</span>` : ""}
               ${it.stars ? `<span class="wx-market-stat">★ ${it.stars}</span>` : ""}
               ${it.downloads ? `<span class="wx-market-stat">↓ ${it.downloads}</span>` : ""}
@@ -4517,7 +4517,7 @@ function renderDesktopPluginsTab(): string {
         .map(
           (dep) => `
         <div class="wx-plugin-row">
-          <span class="wx-plugin-name">${escapeHtml(dep.name)}</span>
+          <span class="wx-plugin-name" title="${escapeHtml(dep.name)}">${escapeHtml(dep.name)}</span>
           <span class="wx-plugin-spec">${escapeHtml(dep.spec)}</span>
           ${
             dep.source === "bundles"
@@ -4534,7 +4534,7 @@ function renderDesktopPluginsTab(): string {
           const risk = dshPendingRisk(name);
           return `
         <div class="wx-plugin-row">
-          <span class="wx-plugin-name">${escapeHtml(name)}</span>
+          <span class="wx-plugin-name" title="${escapeHtml(name)}">${escapeHtml(name)}</span>
           <span class="wx-plugin-risk ${risk.external ? "external" : ""}">${escapeHtml(risk.label)}</span>
           <button class="wx-plugin-mini-btn" data-dsh-action="add-one" data-dsh-profile="${profile}" data-dsh-pkg="${escapeHtml(name)}" ${writeDisabled ? "disabled" : ""} type="button">${tHtml("装到 {0}", profile)}</button>
         </div>`;
