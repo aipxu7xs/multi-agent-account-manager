@@ -1009,9 +1009,10 @@
   font-weight: 500;
   color: var(--text);
   min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  /* 原来强制单行 + 省略号，多个同前缀插件（@deepseek-ai/dsh-e…）看起来完全一样。
+     允许折行，至少能靠后半截区分是哪个。 */
+  overflow-wrap: anywhere;
+  line-height: 1.35;
 }
 
 .wx-plugin-spec {

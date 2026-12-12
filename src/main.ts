@@ -21493,13 +21493,6 @@ function openCommandPalette(): void {
   if (commandPaletteOpen) return;
   // 弹窗中的 Esc / Enter / 方向键有自己的语义，面板只在不遮挡业务弹窗时打开。
   if (!snapshot || modal.kind !== "none") return;
-  // 原生账号 webview 是画在 HTML 之上的，不隐藏的话会把面板盖住（实测只露出左边一条）。
-  // 弹窗走的是同一个开关，这里保持一致。
-  void invoke<ManagerSnapshot>("set_modal_active", { active: true })
-    .then((snap) => {
-      snapshot = snap;
-    })
-    .catch(() => {});
   const root = ensureCommandPaletteRoot();
   commandPaletteReturnFocus =
     document.activeElement instanceof HTMLElement ? document.activeElement : null;
@@ -21515,11 +21508,6 @@ function openCommandPalette(): void {
 
 function closeCommandPalette(): void {
   if (!commandPaletteOpen) return;
-  void invoke<ManagerSnapshot>("set_modal_active", { active: modal.kind !== "none" })
-    .then((snap) => {
-      snapshot = snap;
-    })
-    .catch(() => {});
   commandPaletteOpen = false;
   commandPaletteQuery = "";
   commandPaletteActiveIndex = 0;
