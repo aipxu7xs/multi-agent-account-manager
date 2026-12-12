@@ -10392,6 +10392,16 @@ impl SessionManager {
       let locked = self.inner.lock().await;
       locked.app_data_dir.join("profiles").join(&base_key.uuid)
     };
+    // 顺序很重要：**先读落盘 token**，WK store 只是兜底。
+    //
+    // Cue 账号从来没有 WebView 附着在它的 WKWebsiteDataStore 上（prewarm 对 Cue 直接返回），
+    // 这种情况下 `getAllCookies` 每次都读回空，而且读取本身很慢。
+    // 之前把它放在前面，导致每发一条消息、每次轮询都要先白等一次才回退，
+    // 表现为「发消息慢、回消息也慢」。
+    // 真实登录时 token 一定会落盘，所以它就是权威来源。
+    if let Some(token) = crate::protocol_cue::load_cue_session_token(&profile_dir) {
+      return Ok(crate::protocol_cue::build_cue_cookie_header_from_token(&token));
+    }
     let store_read = self.read_cue_store_cookie_header(app, key).await;
     Self::resolve_cue_cookie_header(store_read, &profile_dir)
   }
