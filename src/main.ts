@@ -21492,7 +21492,10 @@ async function runCommandPaletteItem(item: CommandPaletteItem): Promise<void> {
 function openCommandPalette(): void {
   if (commandPaletteOpen) return;
   // 弹窗中的 Esc / Enter / 方向键有自己的语义，面板只在不遮挡业务弹窗时打开。
-  if (!snapshot || modal.kind !== "none") return;
+  if (!snapshot || modal.kind !== "none") {
+    __kbdProbe(`blocked: snapshot=${Boolean(snapshot)} modal=${modal.kind}`);
+    return;
+  }
   const root = ensureCommandPaletteRoot();
   commandPaletteReturnFocus =
     document.activeElement instanceof HTMLElement ? document.activeElement : null;
@@ -21529,7 +21532,22 @@ function toggleCommandPalette(): void {
 }
 
 // 捕获阶段拦截，保证输入框聚焦时 Cmd/Ctrl+K 也能打开；同时不碰其它既有快捷键。
+/// 临时调试：显示命令面板快捷键的接收与拦截情况。
+function __kbdProbe(msg: string): void {
+  let el = document.querySelector<HTMLElement>("#kbd-probe");
+  if (!el) {
+    el = document.createElement("div");
+    el.id = "kbd-probe";
+    el.style.cssText =
+      "position:fixed;right:8px;bottom:8px;z-index:99999;padding:3px 8px;border-radius:4px;" +
+      "background:rgba(0,0,0,.78);color:#7cf;font:12px/1.4 ui-monospace,monospace;pointer-events:none;";
+    document.body.appendChild(el);
+  }
+  el.textContent = msg;
+}
+
 function handleCommandPaletteGlobalKeyDown(ev: KeyboardEvent): void {
+  __kbdProbe(`key=${ev.key} code=${ev.code} meta=${ev.metaKey} ctrl=${ev.ctrlKey}`);
   if (ev.repeat) return;
   const isPaletteCombo =
     (ev.metaKey || ev.ctrlKey) &&
