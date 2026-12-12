@@ -36,7 +36,7 @@ use tokio::sync::Mutex;
 use url::Url;
 use uuid::Uuid;
 
-pub const APP_TITLE: &str = "叠号";
+pub const APP_TITLE: &str = "user";
 const MAX_GROUP_MEMBERS: usize = 30;
 const BROWSER_LOGIN_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(600);
 const REVIEW_INLINE_CHAR_LIMIT: usize = 1200;
@@ -48,6 +48,8 @@ const AUTO_ROUTE_COOLDOWN_MS: u64 = 120_000;
 const LEFT_PANE_WIDTH: f64 = 340.0;
 #[cfg_attr(not(desktop), allow(dead_code))]
 const DESKTOP_WEBVIEW_TOP_OFFSET: f64 = 52.0;
+#[cfg_attr(not(desktop), allow(dead_code))]
+const DESKTOP_STATUSBAR_HEIGHT: f64 = 30.0;
 #[cfg(desktop)]
 const DESKTOP_RIGHT_DRAWER_WIDTH: f64 = 258.0;
 #[cfg(desktop)]
@@ -5464,6 +5466,8 @@ struct InnerState {
   #[cfg_attr(not(desktop), allow(dead_code))]
   desktop_left_pane_width: f64,
   #[cfg_attr(not(desktop), allow(dead_code))]
+  desktop_stage_hidden: bool,
+  #[cfg_attr(not(desktop), allow(dead_code))]
   desktop_top_offset: f64,
   #[cfg_attr(not(desktop), allow(dead_code))]
   desktop_css_zoom_x: f64,
@@ -6088,6 +6092,7 @@ impl SessionManager {
         modal_active: false,
         desktop_drawer_open: false,
         desktop_left_pane_width: LEFT_PANE_WIDTH,
+        desktop_stage_hidden: false,
         desktop_top_offset: DESKTOP_WEBVIEW_TOP_OFFSET,
         desktop_css_zoom_x: 1.0,
         desktop_css_zoom_y: 1.0,
@@ -6688,11 +6693,11 @@ impl SessionManager {
         "Enable system notifications or a notification sound.",
       ).to_string());
     }
-    let title = self.notification_text("叠号 · 通知测试", "叠号 · Test notification");
+    let title = self.notification_text("user · 通知测试", "user · Test notification");
     let body = self.notification_text("AI 回复通知已启用", "AI reply notifications are enabled.");
     let permission_error = self.notification_text(
-      "系统通知权限未授予，请在系统设置中允许「叠号」发送通知",
-      "Allow notifications for 叠号 in your system settings.",
+      "系统通知权限未授予，请在系统设置中允许「user」发送通知",
+      "Allow notifications for user in your system settings.",
     );
     let send_error = self.notification_text("发送测试通知失败", "Failed to send test notification");
     let task_error = self.notification_text("通知任务异常", "Notification task failed");
@@ -7805,7 +7810,12 @@ impl SessionManager {
       .width
       .saturating_sub(left_phys)
       .saturating_sub(drawer_phys);
-    let wv_height_phys = phys_size.height.saturating_sub(top_phys);
+    let statusbar_phys = ((DESKTOP_STATUSBAR_HEIGHT * zoom_y * scale).round().max(0.0) as u32)
+      .min(phys_size.height.saturating_sub(top_phys));
+    let wv_height_phys = phys_size
+      .height
+      .saturating_sub(top_phys)
+      .saturating_sub(statusbar_phys);
 
     let active_committed_label = locked.active_slot.as_ref().and_then(|slot| {
       let hiding_native_stage = slot.account_key.provider_id.is_external()
@@ -7862,6 +7872,12 @@ impl SessionManager {
     }
 
     for entry in locked.warm_pool.values() {
+      if locked.desktop_stage_hidden {
+        if let Some(wv) = app.get_webview(&entry.webview_label) {
+          let _ = wv.hide();
+        }
+        continue;
+      }
       let keep_visible = Some(&entry.webview_label) == active_committed_label.as_ref()
         || (stage_loading_behind && Some(&entry.webview_label) == active_loading_label.as_ref());
       let keep_group_behind =
@@ -7904,7 +7920,11 @@ impl SessionManager {
 
     if let Some(active_label) = active_committed_label {
       if let Some(acc_wv) = app.get_webview(&active_label) {
-        if locked.modal_active || right_phys <= 1 || wv_height_phys <= 1 {
+        if locked.desktop_stage_hidden
+          || locked.modal_active
+          || right_phys <= 1
+          || wv_height_phys <= 1
+        {
           let _ = acc_wv.hide();
           Self::set_right_webview_input_frozen(&acc_wv, locked.modal_active);
           if locked.modal_active {
@@ -7928,7 +7948,8 @@ impl SessionManager {
       #[cfg(target_os = "macos")]
       {
         if let Some(loading_label) =
-          active_loading_label.filter(|_| right_phys > 1 && wv_height_phys > 1)
+          active_loading_label
+            .filter(|_| !locked.desktop_stage_hidden && right_phys > 1 && wv_height_phys > 1)
         {
           if let Some(loading_wv) = app.get_webview(&loading_label) {
             let _ = loading_wv.set_bounds(tauri::Rect {
@@ -12830,7 +12851,7 @@ impl SessionManager {
           let html = Self::format_dot_oauth_callback_html(
             false,
             "授权校验失败",
-            "回调缺少授权码或 state 不匹配，请返回「叠号」重新发起登录。",
+            "回调缺少授权码或 state 不匹配，请返回「user」重新发起登录。",
           );
           let resp = format!(
             "HTTP/1.1 400 Bad Request\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
@@ -12854,7 +12875,7 @@ impl SessionManager {
             let html = Self::format_dot_oauth_callback_html(
               true,
               "授权成功，可关闭此标签页",
-              "已完成 ChatGPT Dot 凭据同步，请返回「叠号」继续对话。",
+              "已完成 ChatGPT Dot 凭据同步，请返回「user」继续对话。",
             );
             let resp = format!(
               "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
@@ -20594,6 +20615,23 @@ impl SessionManager {
       self.emit_snapshot(app, &snap);
     }
     Ok(snap)
+  }
+
+  pub async fn set_desktop_stage_hidden(
+    &self,
+    app: &AppHandle,
+    hidden: bool,
+  ) -> Result<(), String> {
+    let mut locked = self.inner.lock().await;
+    if locked.desktop_stage_hidden == hidden {
+      return Ok(());
+    }
+    locked.desktop_stage_hidden = hidden;
+    #[cfg(desktop)]
+    Self::apply_desktop_layout_locked(app, &locked);
+    #[cfg(not(desktop))]
+    let _ = app;
+    Ok(())
   }
 
   pub async fn set_desktop_drawer_open(
@@ -28908,7 +28946,7 @@ impl SessionManager {
       .map_err(|err| err.to_string())?
       .map_err(|err| format!("保存文件失败: {err}"))?;
       let name = destination.file_name().unwrap_or_default().to_string_lossy();
-      Ok(format!("叠号/Downloads/{name}"))
+      Ok(format!("user/Downloads/{name}"))
     }
   }
 
@@ -32087,7 +32125,7 @@ impl SessionManager {
           && crate::protocol_xiaodou::extract_xiaodou_session(&cookie_header).is_none())
     };
     if missing_auth {
-      return Err("该账号登录态缺失或已过期，请先在叠号中重新登录".to_string());
+      return Err("该账号登录态缺失或已过期，请先在user中重新登录".to_string());
     }
 
     let outcome = tokio::select! {

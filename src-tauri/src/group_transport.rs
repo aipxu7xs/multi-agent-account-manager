@@ -376,35 +376,46 @@ where
 fn build_augmented_path() -> Option<String> {
   #[cfg(unix)]
   {
-    let cur = std::env::var("PATH").unwrap_or_default();
-    let home = std::env::var("HOME").unwrap_or_default();
-    let mut parts: Vec<String> = if cur.is_empty() {
-      Vec::new()
-    } else {
-      cur.split(':').map(|s| s.to_string()).collect()
-    };
-    let mut extras = vec![
-      "/opt/homebrew/bin".to_string(),
-      "/usr/local/bin".to_string(),
-      "/usr/bin".to_string(),
-      "/bin".to_string(),
-    ];
-    if !home.is_empty() {
-      extras.push(format!("{home}/.local/bin"));
-      extras.push(format!("{home}/.npm-global/bin"));
-      extras.push(format!("{home}/.cargo/bin"));
-    }
-    for ex in extras {
-      if !parts.iter().any(|p| p == &ex) {
-        parts.push(ex);
-      }
-    }
-    Some(parts.join(":"))
+    let home = std::env::var("HOME").ok();
+    let inherited = std::env::var("PATH").ok();
+    Some(compose_augmented_path(home.as_deref(), inherited.as_deref()))
   }
   #[cfg(not(unix))]
   {
     None
   }
+}
+
+/// 外部 CLI agent 启动时用的 PATH：继承值优先，再补齐 GUI 启动时缺席的用户目录。
+/// home 为空时不拼任何 `~` 目录，只保留系统级目录，不会 panic。
+#[cfg(all(desktop, unix))]
+fn compose_augmented_path(home: Option<&str>, inherited: Option<&str>) -> String {
+  let mut parts: Vec<String> = Vec::new();
+  if let Some(inherited) = inherited {
+    for dir in inherited.split(':').filter(|dir| !dir.is_empty()) {
+      crate::dsh_plugins::push_path_part(&mut parts, dir.to_string());
+    }
+  }
+  for dir in [
+    "/opt/homebrew/bin",
+    "/opt/homebrew/sbin",
+    "/usr/local/bin",
+    "/usr/local/sbin",
+    "/usr/bin",
+    "/bin",
+  ] {
+    crate::dsh_plugins::push_path_part(&mut parts, dir.to_string());
+  }
+  if let Some(home) = home.map(str::trim).filter(|home| !home.is_empty()) {
+    for sub in [".local/bin", ".npm-global/bin", ".bun/bin", ".cargo/bin", ".volta/bin"] {
+      crate::dsh_plugins::push_path_part(&mut parts, format!("{home}/{sub}"));
+    }
+    // nvm 装的 CLI（npm -g 落在某个 node 版本下），取版本号最大的
+    if let Some(bin) = crate::dsh_plugins::nvm_node_bin(std::path::Path::new(home)) {
+      crate::dsh_plugins::push_path_part(&mut parts, bin.display().to_string());
+    }
+  }
+  parts.join(":")
 }
 
 #[cfg(desktop)]

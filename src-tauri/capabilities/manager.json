@@ -2,8 +2,13 @@
   "identifier": "manager-local-only",
   "description": "Grant account management commands strictly to the local manager webview",
   "local": true,
-  "windows": ["main", "manager"],
-  "webviews": ["manager"],
+  "windows": [
+    "main",
+    "manager"
+  ],
+  "webviews": [
+    "manager"
+  ],
   "permissions": [
     "core:event:allow-listen",
     "core:event:allow-unlisten",
@@ -58,6 +63,8 @@
     "allow-export-protocol-capture",
     "allow-remove-account",
     "allow-reorder-accounts",
+    "allow-reorder-providers",
+    "allow-reorder-group-chats",
     "allow-reload-account",
     "allow-clear-account-data",
     "allow-reveal-downloaded-file",
@@ -142,6 +149,14 @@
     "allow-save-im-channel",
     "allow-delete-im-channel",
     "allow-start-wechat-ilink-qr-login",
-    "allow-poll-wechat-ilink-qr-login"
+    "allow-poll-wechat-ilink-qr-login",
+    "allow-dsh-plugins-status",
+    "allow-dsh-plugin-run",
+    "allow-list-dsh-connect-plugins",
+    "allow-set-desktop-stage-hidden",
+    "allow-dsh-web-start",
+    "allow-dsh-web-stop",
+    "allow-dsh-web-status",
+    "allow-probe-local-cli-agents"
   ]
 }

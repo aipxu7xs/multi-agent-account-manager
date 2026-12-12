@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-dsh-plugin-run"
+description = "Enables the dsh_plugin_run command without any pre-configured scope."
+commands.allow = ["dsh_plugin_run"]
+
+[[permission]]
+identifier = "deny-dsh-plugin-run"
+description = "Denies the dsh_plugin_run command without any pre-configured scope."
+commands.deny = ["dsh_plugin_run"]

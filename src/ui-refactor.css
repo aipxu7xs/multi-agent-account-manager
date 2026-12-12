@@ -1,488 +1,424 @@
 /* ============================================================
-   叠号 · UI REFRESH LAYER (v2 "Clear Glass")
-   —— 纯 CSS 覆盖层，追加在 styles.css 之后，按同优先级后置生效。
-   不改动任何 DOM 结构、事件绑定、数据流与后端逻辑；
-   全部选择器复用 render() 产出的既有 class。
+   user · UI REFRESH LAYER v3 "Antumi Studio"
+   —— 直接移植 Antumi (flyhero/antumi) 的视觉语言：
+   近灰阶 + 单一 terracotta 强调色、bg/surface 两级表面、
+   无阴影层级（暗色阴影=transparent）、4px 间距刻度、
+   8px 圆角族、代理回复无气泡 / 用户消息 --fill 底。
+   纯 CSS 覆盖层，不改 DOM / 事件 / 后端。
    ============================================================ */
 
-/* ---------- 1. 设计令牌刷新（浅色） ---------- */
+/* ---------- 0. Antumi 令牌 ---------- */
 :root {
-  --rail-bg: #f4f6f9;
-  --rail-hover: #e8ecf3;
-  --rail-active: #e3eeff;
-  --list-bg: #ffffff;
-  --stage-bg: #f6f7fa;
-  --card-hover: #f5f8fc;
-  --card-active: #eff6ff;
-  --card-active-border: #c7dfff;
-  --border: #e8ecf1;
-  --border-strong: #d3dbe6;
-  --text-main: #16202c;
-  --text-sub: #5b6b7c;
-  --text-muted: #93a1b1;
-  --primary: #3b6ff2;
-  --primary-hover: #2f5cd9;
-  --primary-soft: rgba(59, 111, 242, 0.13);
-  --online: #10b981;
-  --danger: #ef4444;
-  --danger-hover: #dc2626;
-  --danger-soft: #fef2f2;
+  color-scheme: light;
+  --ant-bg: #f8f8f8;
+  --ant-surface: #ffffff;
+  --ant-border: #eeeeee;
+  --ant-border-2: #e3e3e3;
+  --ant-fill: rgb(0 0 0 / 3%);
+  --ant-fill-2: rgb(0 0 0 / 6%);
+  --ant-surface-muted: rgb(0 0 0 / 4%);
+  --ant-text: #080808;
+  --ant-text-muted: #666666;
+  --ant-text-3: #999999;
+  --ant-accent: #c2542d;
+  --ant-accent-text: #ffffff;
+  --ant-accent-bg: rgb(194 84 45 / 9%);
+  --ant-accent-bg-2: rgb(194 84 45 / 14%);
+  --ant-focus: #c2542d55;
+  --ant-info: #0072f5;
+  --ant-danger: #b3261e;
+  --ant-warning: #c79a1c;
+  --ant-status-done: #3b8a4f;
+  --ant-radius-xs: 4px;
+  --ant-radius-sm: 6px;
+  --ant-radius: 8px;
+  --ant-radius-lg: 12px;
+  --ant-shadow: 0 1px 2px rgb(0 0 0 / 6%);
+  --ant-shadow-float: 0 6px 20px rgb(0 0 0 / 16%);
+  --ant-font: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif;
+  --ant-mono: 'Geist Mono Variable', Menlo, Consolas, 'PingFang SC', monospace;
 
-  /* 新增刻度 */
-  --r-sm: 8px;
-  --r-md: 10px;
-  --r-lg: 14px;
-  --r-xl: 18px;
-  --sh-1: 0 1px 2px rgba(20, 33, 61, 0.05);
-  --sh-2: 0 2px 6px rgba(20, 33, 61, 0.06), 0 1px 2px rgba(20, 33, 61, 0.04);
-  --sh-3: 0 12px 32px rgba(20, 33, 61, 0.14), 0 2px 8px rgba(20, 33, 61, 0.06);
-  --ease: cubic-bezier(0.22, 1, 0.36, 1);
-  --dur: 0.16s;
+  /* 兼容 v2 层引用 */
+  --r-sm: 6px;
+  --r-md: 8px;
+  --r-lg: 12px;
+  --sh-1: var(--ant-shadow);
+  --sh-2: var(--ant-shadow);
+  --sh-3: var(--ant-shadow-float);
 }
 
 :root[data-theme="dark"] {
-  --border: #2b2f35;
-  --border-strong: #3a4049;
-  --text-main: #e9edf2;
-  --text-sub: #98a4b0;
-  --text-muted: #6c7684;
-  --primary: #5b8bff;
-  --primary-hover: #6f9bff;
-  --primary-soft: rgba(91, 139, 255, 0.16);
-  --sh-1: 0 1px 2px rgba(0, 0, 0, 0.4);
-  --sh-2: 0 2px 8px rgba(0, 0, 0, 0.45);
-  --sh-3: 0 16px 40px rgba(0, 0, 0, 0.55);
+  color-scheme: dark;
+  --ant-bg: #000000;
+  --ant-surface: #0d0d0d;
+  --ant-border: #1a1a1a;
+  --ant-border-2: #202020;
+  --ant-fill: rgb(255 255 255 / 6%);
+  --ant-fill-2: rgb(255 255 255 / 10%);
+  --ant-surface-muted: rgb(255 255 255 / 6%);
+  --ant-text: #ffffff;
+  --ant-text-muted: #aaaaaa;
+  --ant-text-3: #6f6f6f;
+  --ant-accent: #e0754c;
+  --ant-accent-text: #1a0f0a;
+  --ant-accent-bg: rgb(224 117 76 / 14%);
+  --ant-accent-bg-2: rgb(224 117 76 / 18%);
+  --ant-focus: #e0754c55;
+  --ant-info: #60b1ff;
+  --ant-danger: #ef6b62;
+  --ant-warning: #c79a1c;
+  --ant-status-done: #3b8a4f;
+  --ant-shadow: transparent;
+  --ant-shadow-float: 0 6px 20px rgb(0 0 0 / 40%);
 }
 
-/* ---------- 2. 桌面壳层与栏（浅色 wx 令牌刷新） ---------- */
-/* 品牌绿保留为 wx 主题色（全站有 30+ 处硬编码绿色组件），蓝色仅用于既有 primary 按钮体系 */
+/* ---------- 1. 全局基础 ---------- */
+body,
 .desktop-shell.wx-desktop {
-  --wx-rail-bg: #f4f6f9;
-  --wx-rail-icon: #5d6a78;
-  --wx-rail-hover: rgba(20, 32, 61, 0.06);
-  --wx-rail-hover-text: #16202c;
-  --wx-rail-active: #07c160;
-  --wx-rail-divider: #e4e9ef;
-  --wx-list-bg: #fbfcfe;
-  --wx-list-hover: #eef2f7;
-  --wx-list-active: #e6ebf3;
-  --wx-stage-bg: #f3f5f9;
-  --wx-header-bg: rgba(248, 250, 252, 0.86);
-  --wx-drawer-bg: #f7f9fb;
-  --wx-composer-bg: #f5f7fa;
-  --wx-card-bg: #ffffff;
-  --wx-input-bg: #eceff4;
-  --wx-border: #e4e9ef;
-  --wx-text: #16202c;
-  --wx-text-sub: #5b6b7c;
-  --wx-text-muted: #93a1b1;
-  --wx-accent: #07c160;
-  --wx-accent-hover: #06ad56;
+  font-family: var(--ant-font);
+  background: var(--ant-bg);
+  color: var(--ant-text);
+  -webkit-font-smoothing: antialiased;
 }
 
-/* 暗色 wx 令牌：更深的层次与更干净的边界 */
-:root[data-theme="dark"] .desktop-shell.wx-desktop {
-  --wx-rail-bg: #14161a;
-  --wx-rail-icon: #8b95a3;
-  --wx-rail-hover: rgba(255, 255, 255, 0.07);
-  --wx-rail-hover-text: #f0f3f6;
-  --wx-rail-active: #09d169;
-  --wx-rail-divider: rgba(255, 255, 255, 0.07);
-  --wx-list-bg: #17191d;
-  --wx-list-hover: #212429;
-  --wx-list-active: #2a2e34;
-  --wx-stage-bg: #101114;
-  --wx-header-bg: rgba(23, 25, 29, 0.86);
-  --wx-drawer-bg: #191b1f;
-  --wx-composer-bg: #16181c;
-  --wx-card-bg: #212327;
-  --wx-input-bg: #26292e;
-  --wx-border: #272a30;
-  --wx-text: #e9edf2;
-  --wx-text-sub: #98a4b0;
-  --wx-text-muted: #6c7684;
-  --wx-accent: #09d169;
-  --wx-accent-hover: #0be27a;
+/* 焦点环：仅 :focus-visible，Antumi 约定 */
+.wx-desktop :is(button, input, [tabindex]):focus-visible {
+  outline: 2px solid var(--ant-focus);
+  outline-offset: 1px;
 }
 
-/* ---------- 3. 导航栏（Rail） ---------- */
+/* Antumi 项目色盘：账号头像/标识用平色，不用渐变 */
+:root {
+  --ant-proj-blue: #3b82f6;
+  --ant-proj-green: #3b8a4f;
+  --ant-proj-orange: #c2542d;
+  --ant-proj-purple: #8b5cf6;
+  --ant-proj-red: #dc4a4a;
+  --ant-proj-gray: #71717a;
+}
+
+/* ---------- 2. wx 令牌重映射（Antumi 三层表面） ---------- */
+.desktop-shell.wx-desktop {
+  /* rail 与列表 = bg；stage = surface；drawer = bg —— 深度靠色差，不靠阴影 */
+  --wx-rail-bg: var(--ant-bg);
+  --wx-rail-hover: var(--ant-fill);
+  --wx-rail-active: var(--ant-accent-bg-2);
+  --wx-rail-icon: var(--ant-text-muted);
+  --wx-rail-divider: var(--ant-border);
+  --wx-list-bg: var(--ant-bg);
+  --wx-list-hover: var(--ant-fill);
+  --wx-list-active: var(--ant-accent-bg-2);
+  --wx-stage-bg: var(--ant-surface);
+  --wx-header-bg: var(--ant-surface);
+  --wx-card-bg: var(--ant-surface);
+  --wx-input-bg: var(--ant-fill);
+  --wx-composer-bg: var(--ant-surface);
+  --wx-drawer-bg: var(--ant-bg);
+  --wx-border: var(--ant-border);
+  --wx-text: var(--ant-text);
+  --wx-text-muted: var(--ant-text-muted);
+  --wx-text-sub: var(--ant-text-muted);
+  --wx-accent: var(--ant-accent);
+  --wx-accent-hover: color-mix(in srgb, var(--ant-accent) 88%, #000);
+  --wx-bubble-ai: transparent;
+  --wx-bubble-user: var(--ant-fill);
+  --wx-bubble-user-text: var(--ant-text);
+  --wx-online: var(--ant-status-done);
+  --primary: var(--ant-accent);
+  --primary-hover: var(--ant-accent-hover, var(--ant-accent));
+  --primary-soft: var(--ant-accent-bg);
+  --danger: var(--ant-danger);
+  --border: var(--ant-border);
+  --border-strong: var(--ant-border-2);
+  --text-main: var(--ant-text);
+  --text-sub: var(--ant-text-muted);
+  --text-muted: var(--ant-text-3);
+}
+
+/* ---------- 3. 左侧 Rail（bg 表面，选中=accent 14% + accent 图标） ---------- */
 .wx-rail {
-  border-right: 1px solid var(--wx-rail-divider);
+  background: var(--ant-bg);
+  border-right: 1px solid var(--ant-border);
+  box-shadow: none !important;
 }
 
-.wx-rail-brand {
-  border-radius: 12px;
-  box-shadow: inset 0 0 0 1px rgba(20, 32, 61, 0.06);
+.wx-rail-btn {
+  border-radius: var(--ant-radius-sm);
+  color: var(--ant-text-muted);
+  transition: background 0.12s ease, color 0.12s ease;
 }
-
-:root[data-theme="dark"] .wx-rail-brand {
-  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.08);
-}
-
-.wx-rail-btn,
-.wx-rail-util-btn {
-  border-radius: var(--r-md);
-  transition: background var(--dur) var(--ease), color var(--dur) var(--ease),
-    transform var(--dur) var(--ease);
-}
-
-.wx-rail-btn:hover,
-.wx-rail-util-btn:hover {
-  background: var(--wx-rail-hover);
-}
-
-.wx-rail-btn:active,
-.wx-rail-util-btn:active {
-  transform: scale(0.96);
-}
-
-/* 激活态：左侧指示条 + 主题色填充 */
+.wx-rail-btn:hover { background: var(--ant-fill-2); color: var(--ant-text); }
 .wx-rail-btn.active {
-  color: var(--wx-rail-active);
-  background: var(--wx-rail-hover);
+  background: color-mix(in srgb, var(--ant-accent) 14%, transparent) !important;
+  color: var(--ant-accent) !important;
+}
+.wx-rail-btn.active .wx-rail-icon,
+.wx-rail-btn.active .wx-rail-label { color: var(--ant-accent) !important; }
+
+.wx-rail-label { font-size: 10.5px; font-weight: 500; }
+.wx-rail-util-btn { border-radius: var(--ant-radius-sm); color: var(--ant-text-3); }
+.wx-rail-util-btn:hover { background: var(--ant-fill-2); color: var(--ant-text); }
+
+/* 品牌标：terracotta 方块，替换微信绿渐变 */
+.wx-rail-brand {
+  background: var(--ant-accent) !important;
+  border-radius: var(--ant-radius) !important;
+  box-shadow: none !important;
 }
 
-.wx-rail-btn.active::before {
-  content: "";
-  position: absolute;
-  left: -6px;
-  top: 50%;
-  transform: translateY(-50%);
-  width: 3px;
-  height: 18px;
-  border-radius: 999px;
-  background: var(--wx-rail-active);
+/* 红点：Antumi danger 色小圆 */
+.wx-badge-dot {
+  background: var(--ant-danger) !important;
+  border: 2px solid var(--ant-bg);
+  font-size: 9px;
 }
 
-.wx-rail-btn.active .wx-rail-icon {
-  filter: drop-shadow(0 1px 4px rgba(7, 193, 96, 0.3));
-}
-
-.wx-rail-btn:focus-visible,
-.wx-rail-util-btn:focus-visible,
-.btn:focus-visible,
-.wx-hdr-btn:focus-visible {
-  outline: 2px solid var(--primary);
-  outline-offset: 2px;
-}
-
-.wx-rail-footer {
-  border-top: 1px solid var(--wx-rail-divider);
-}
-
-/* ---------- 4. 中栏：搜索、加号、筛选 ---------- */
-.wx-search-bar {
-  background: transparent;
-  border-bottom: 1px solid var(--wx-border);
-}
-
+/* ---------- 4. 中列列表（bg 表面 + border 分隔） ---------- */
 .wx-search-box {
-  height: 32px;
-  border-radius: var(--r-md);
-  background: var(--wx-input-bg);
-  transition: box-shadow var(--dur) var(--ease), background var(--dur) var(--ease);
+  background: var(--ant-fill) !important;
+  border: 1px solid transparent !important;
+  border-radius: var(--ant-radius-sm) !important;
+  box-shadow: none !important;
 }
-
 .wx-search-box:focus-within {
-  background: var(--wx-card-bg);
-  box-shadow: 0 0 0 3px rgba(7, 193, 96, 0.15), inset 0 0 0 1px var(--wx-accent);
+  border-color: var(--ant-accent) !important;
+  background: var(--ant-surface) !important;
 }
+.wx-search-input { color: var(--ant-text); }
+.wx-search-input::placeholder { color: var(--ant-text-3); }
+.wx-search-icon { color: var(--ant-text-3); }
 
 .wx-plus-btn {
-  border-radius: var(--r-md);
-  background: var(--wx-accent);
-  color: #ffffff;
-  box-shadow: 0 2px 6px rgba(7, 193, 96, 0.28);
-  transition: background var(--dur) var(--ease), transform var(--dur) var(--ease),
-    box-shadow var(--dur) var(--ease);
+  background: transparent !important;
+  border: 1px solid var(--ant-border-2) !important;
+  border-radius: var(--ant-radius-sm) !important;
+  color: var(--ant-text-muted);
+  box-shadow: none !important;
 }
-
-.wx-plus-btn:hover {
-  background: var(--wx-accent-hover);
-  box-shadow: 0 4px 10px rgba(7, 193, 96, 0.32);
-}
-
-.wx-plus-btn:active {
-  transform: scale(0.94);
-}
+.wx-plus-btn:hover { background: var(--ant-fill-2); border-color: var(--ant-accent) !important; color: var(--ant-accent); }
 
 .wx-chat-filter-pill {
-  border-radius: 999px;
-  transition: background var(--dur) var(--ease), color var(--dur) var(--ease),
-    box-shadow var(--dur) var(--ease);
+  background: transparent !important;
+  border: 1px solid var(--ant-border) !important;
+  border-radius: var(--ant-radius-sm) !important;
+  color: var(--ant-text-muted);
+  font-size: 11px;
+  box-shadow: none !important;
 }
-
 .wx-chat-filter-pill.active {
-  box-shadow: inset 0 0 0 1px rgba(20, 32, 61, 0.05);
+  background: var(--ant-accent-bg-2) !important;
+  border-color: transparent !important;
+  color: var(--ant-accent);
 }
 
-/* ---------- 5. 账号/会话列表 ---------- */
-.wx-middle-col {
-  border-right: 1px solid var(--wx-border);
+/* 列表行：无卡片感，行间用 hover fill */
+.wx-chat-row {
+  border-radius: var(--ant-radius-sm);
+  border: 1px solid transparent;
+  box-shadow: none !important;
+  transition: background 0.1s ease;
 }
-
-.wx-chat-row,
-.wx-contact-row {
-  transition: background var(--dur) var(--ease);
-}
-
-.wx-chat-avatar,
-.wx-contact-avatar {
-  border-radius: 12px;
-  box-shadow: inset 0 0 0 1px rgba(20, 32, 61, 0.05);
-}
-
-:root[data-theme="dark"] .wx-chat-avatar,
-:root[data-theme="dark"] .wx-contact-avatar {
-  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.08);
-}
-
-.wx-chat-row.active,
-.wx-contact-row.active {
-  position: relative;
-}
-
-.wx-chat-row.active::before,
-.wx-contact-row.active::before {
-  content: "";
-  position: absolute;
-  left: 0;
-  top: 50%;
-  transform: translateY(-50%);
-  width: 3px;
-  height: 22px;
-  border-radius: 999px;
-  background: var(--wx-accent);
-}
-
-/* ---------- 6. 舞台区（Stage） ---------- */
-.wx-stage-header {
-  background: var(--wx-header-bg);
-  -webkit-backdrop-filter: blur(20px) saturate(1.4);
-  backdrop-filter: blur(20px) saturate(1.4);
-  border-bottom: 1px solid var(--wx-border);
-}
-
-.wx-stage-title {
-  font-weight: 650;
-  letter-spacing: -0.01em;
-}
-
-.wx-stage-mode-pill,
-.wx-stage-quota-pill,
-.wx-stage-route-pill {
-  border-radius: 999px;
-  box-shadow: inset 0 0 0 1px var(--wx-border);
-  transition: box-shadow var(--dur) var(--ease);
-}
-
-.wx-hdr-btn,
-.wx-drawer-corner-btn {
-  border-radius: var(--r-sm);
-  transition: color var(--dur) var(--ease), border-color var(--dur) var(--ease),
-    background var(--dur) var(--ease), transform var(--dur) var(--ease);
-}
-
-.wx-hdr-btn:active,
-.wx-drawer-corner-btn:active {
-  transform: scale(0.95);
-}
-
-/* 舞台区不加整体入场动画：render() 每轮重写 innerHTML，重放动画会随状态更新闪烁 */
-
-/* ---------- 7. 按钮体系 ---------- */
-.btn {
-  border-radius: var(--r-md);
-  transition: background var(--dur) var(--ease), border-color var(--dur) var(--ease),
-    color var(--dur) var(--ease), box-shadow var(--dur) var(--ease),
-    transform var(--dur) var(--ease);
-}
-
-.btn:hover {
-  transform: translateY(-0.5px);
-}
-
-.btn:active {
-  transform: translateY(0.5px);
-}
-
-.btn.primary {
-  background: linear-gradient(180deg, #4c84f8 0%, var(--primary) 100%);
+.wx-chat-row:hover { background: var(--ant-fill); }
+.wx-chat-row.active {
+  background: var(--ant-accent-bg-2) !important;
   border-color: transparent;
-  box-shadow: 0 1px 2px rgba(30, 64, 175, 0.25), 0 4px 12px var(--primary-soft);
+  box-shadow: none !important;
+}
+.wx-chat-row.active .mock-row-name,
+.wx-chat-row.active .wx-brand-tag { color: var(--ant-accent); }
+
+.wx-chat-avatar {
+  border-radius: var(--ant-radius-sm);
+  box-shadow: none !important;
 }
 
-.btn.primary:hover {
-  background: linear-gradient(180deg, #5b91ff 0%, var(--primary-hover) 100%);
-  box-shadow: 0 2px 4px rgba(30, 64, 175, 0.3), 0 6px 16px var(--primary-soft);
+/* ---------- 5. 会话区（surface 表面 + border 分隔 + 平头列表） ---------- */
+.wx-stage,
+.mock-stage-primary {
+  background: var(--ant-surface);
+  box-shadow: none !important;
 }
 
-.btn.danger {
-  box-shadow: 0 1px 2px rgba(190, 18, 60, 0.22);
+.wx-stage-header {
+  background: var(--ant-surface);
+  border-bottom: 1px solid var(--ant-border);
+  box-shadow: none !important;
+  padding-left: 16px;
+}
+.wx-stage-title { font-size: 13px; font-weight: 600; color: var(--ant-text); }
+
+/* 头部 pill：Antumi 12px tag 风格 */
+.wx-brand-tag {
+  background: var(--ant-accent-bg-2) !important;
+  color: var(--ant-accent) !important;
+  border-radius: var(--ant-radius-xs) !important;
+  font-size: 10px;
+  padding: 1px 6px !important;
+  font-weight: 600;
+}
+.wx-stage-quota-pill {
+  background: color-mix(in srgb, var(--ant-status-done) 12%, transparent) !important;
+  color: var(--ant-status-done) !important;
+  border-radius: var(--ant-radius-xs) !important;
+  font-size: 10px;
+  padding: 1px 6px !important;
+}
+.wx-stage-route-pill {
+  background: var(--ant-fill) !important;
+  color: var(--ant-text-muted) !important;
+  border-radius: var(--ant-radius-xs) !important;
+  font-size: 10px;
+  padding: 1px 6px !important;
 }
 
-/* ---------- 8. 模态层 ---------- */
-.inline-modal {
-  background: rgba(226, 232, 240, 0.55);
-  -webkit-backdrop-filter: blur(20px) saturate(1.3);
-  backdrop-filter: blur(20px) saturate(1.3);
+.wx-hdr-presence.online { box-shadow: none !important; }
+
+.wx-hdr-btn {
+  border-radius: var(--ant-radius-sm) !important;
+  color: var(--ant-text-muted);
+}
+.wx-hdr-btn:hover { background: var(--ant-fill-2); color: var(--ant-text); }
+.wx-hdr-btn.icon-only.active {
+  background: var(--ant-fill-2) !important;
+  color: var(--ant-text) !important;
 }
 
-:root[data-theme="dark"] .inline-modal {
-  background: rgba(8, 10, 14, 0.55);
+/* ---------- 6. 消息流（Antumi 核心约定：代理无气泡 / 用户 --fill） ---------- */
+.mock-thread {
+  padding: 16px 20px 8px;
+  gap: 12px;
 }
 
-.inline-modal.animate-in {
-  animation: maam-fade-in 0.18s var(--ease);
+/* 代理消息：图标+名字+时间的页眉行 + 裸文本，无气泡 */
+.mock-msg:not(.me) {
+  max-width: 100%;
+  gap: 8px;
+}
+.mock-msg:not(.me) .mock-bubble {
+  background: transparent !important;
+  box-shadow: none !important;
+  border-radius: 0 !important;
+  padding: 2px 0 0 !important;
+  color: var(--ant-text);
+  font-size: 13px;
+  line-height: 1.65;
+}
+.mock-msg:not(.me) .mock-meta {
+  font-size: 11px;
+  color: var(--ant-text-3);
+  margin-bottom: 2px;
+}
+.mock-av { border-radius: var(--ant-radius-sm); box-shadow: none !important; }
+
+/* 用户消息：--fill 底、8/12 圆角、右对齐 */
+.mock-msg.me .mock-bubble {
+  background: var(--ant-fill) !important;
+  color: var(--ant-text) !important;
+  border-radius: var(--ant-radius) !important;
+  border-top-right-radius: var(--ant-radius-xs) !important;
+  box-shadow: none !important;
+  padding: 8px 12px !important;
+  font-size: 13px;
+}
+.mock-msg.me .mock-meta { font-size: 11px; color: var(--ant-text-3); }
+
+/* 头像平色（Antumi 项目色盘），覆盖内联渐变 */
+.mock-av { box-shadow: none !important; font-weight: 600 !important; }
+.mock-av-lg { border-radius: var(--ant-radius-sm); box-shadow: none !important; }
+.mock-msg:nth-of-type(1) .mock-av { background: var(--ant-proj-blue) !important; }
+.mock-msg.me .mock-av { background: var(--ant-accent) !important; }
+
+/* ---------- 7. 输入区（surface + border-top，Antumi 表单感） ---------- */
+.wx-composer { background: var(--ant-surface); border-top: 1px solid var(--ant-border); }
+.mock-composer { padding: 10px 20px 14px; }
+.wx-composer-toolbar { gap: 6px; }
+
+.workflow-mode-group.compact {
+  background: var(--ant-fill) !important;
+  border-radius: var(--ant-radius-sm) !important;
+  padding: 2px !important;
+  box-shadow: none !important;
+}
+.workflow-mode-btn {
+  border-radius: var(--ant-radius-xs) !important;
+  font-size: 11px !important;
+  padding: 3px 8px !important;
+}
+.workflow-mode-btn.active {
+  background: var(--ant-surface) !important;
+  color: var(--ant-accent) !important;
+  font-weight: 600;
+  box-shadow: var(--ant-shadow);
 }
 
-.inline-modal.animate-in .modal-card {
-  animation: maam-card-in 0.22s var(--ease);
+.mock-input-box {
+  background: var(--ant-bg) !important;
+  border: 1px solid var(--ant-border) !important;
+  border-radius: var(--ant-radius) !important;
+  box-shadow: none !important;
+  padding: 10px 12px !important;
+  font-size: 13px !important;
+  color: var(--ant-text-3) !important;
+}
+.mock-input-box:focus-within { border-color: var(--ant-accent); }
+
+.mock-send, .btn.primary {
+  background: var(--ant-accent) !important;
+  color: var(--ant-accent-text) !important;
+  border-radius: var(--ant-radius-sm) !important;
+  font-weight: 600;
+  box-shadow: none !important;
+  border: 0 !important;
+}
+.mock-send:hover, .btn.primary:hover {
+  background: color-mix(in srgb, var(--ant-accent) 88%, #000) !important;
 }
 
-@keyframes maam-card-in {
-  from {
-    opacity: 0;
-    transform: translateY(10px) scale(0.985);
-  }
-  to {
-    opacity: 1;
-    transform: none;
-  }
+/* ---------- 8. 右侧抽屉（bg 表面 + 极简卡片） ---------- */
+.wx-detail-drawer { border-left: 1px solid var(--ant-border); }
+.wx-drawer-header {
+  border-bottom: 1px solid var(--ant-border);
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--ant-text);
 }
-
-.modal-card {
-  border-radius: var(--r-xl);
-  box-shadow: var(--sh-3);
-  border: 1px solid var(--border);
+.wx-drawer-card {
+  background: var(--ant-surface) !important;
+  border: 1px solid var(--ant-border) !important;
+  border-radius: var(--ant-radius) !important;
+  box-shadow: none !important;
+  padding: 12px !important;
 }
-
-.modal-title {
-  font-size: 15px;
-  font-weight: 700;
-  letter-spacing: -0.01em;
-}
-
-.modal-input,
-.modal-textarea {
-  border-radius: var(--r-md);
-  background: var(--list-bg);
-  transition: border-color var(--dur) var(--ease), box-shadow var(--dur) var(--ease),
-    background var(--dur) var(--ease);
-}
-
-.modal-input:focus,
-.modal-textarea:focus {
-  border-color: var(--primary);
-  box-shadow: 0 0 0 3px var(--primary-soft);
-}
-
-.modal-footer {
-  padding-top: 4px;
-  border-top: 1px solid var(--border);
-}
-
-/* ---------- 9. 滚动条（统一细窄圆角） ---------- */
-.wx-list-scroll::-webkit-scrollbar,
-.modal-card::-webkit-scrollbar,
-.wx-drawer-body::-webkit-scrollbar {
-  width: 8px;
-  height: 8px;
-}
-
-.wx-list-scroll::-webkit-scrollbar-thumb,
-.modal-card::-webkit-scrollbar-thumb,
-.wx-drawer-body::-webkit-scrollbar-thumb {
-  border-radius: 999px;
-  background: rgba(20, 32, 61, 0.16);
-  border: 2px solid transparent;
-  background-clip: padding-box;
-}
-
-.wx-list-scroll::-webkit-scrollbar-thumb:hover,
-.modal-card::-webkit-scrollbar-thumb:hover,
-.wx-drawer-body::-webkit-scrollbar-thumb:hover {
-  background: rgba(20, 32, 61, 0.3);
-  background-clip: padding-box;
-}
-
-.wx-list-scroll::-webkit-scrollbar-track,
-.modal-card::-webkit-scrollbar-track,
-.wx-drawer-body::-webkit-scrollbar-track {
-  background: transparent;
-}
-
-:root[data-theme="dark"] .wx-list-scroll::-webkit-scrollbar-thumb,
-:root[data-theme="dark"] .modal-card::-webkit-scrollbar-thumb,
-:root[data-theme="dark"] .wx-drawer-body::-webkit-scrollbar-thumb {
-  background: rgba(255, 255, 255, 0.16);
-  background-clip: padding-box;
-}
-
-:root[data-theme="dark"] .wx-list-scroll::-webkit-scrollbar-thumb:hover,
-:root[data-theme="dark"] .modal-card::-webkit-scrollbar-thumb:hover,
-:root[data-theme="dark"] .wx-drawer-body::-webkit-scrollbar-thumb:hover {
-  background: rgba(255, 255, 255, 0.3);
-  background-clip: padding-box;
-}
-
-/* ---------- 10. 顶栏 Toast ---------- */
-.desktop-shell.wx-desktop > .wx-top-toast,
-.wx-mobile > .wx-top-toast {
-  border-radius: 999px;
-  box-shadow: var(--sh-3);
-  animation: maam-toast-in 0.24s var(--ease);
-}
-
-@keyframes maam-toast-in {
-  from {
-    opacity: 0;
-    transform: translate(-50%, -8px);
-  }
-  to {
-    opacity: 1;
-    transform: translate(-50%, 0);
-  }
-}
-
-/* ---------- 11. 卡片与抽屉 ---------- */
-.wx-drawer-card,
-.wx-note-card,
-.wx-pool-card {
-  border-radius: var(--r-lg);
-  box-shadow: var(--sh-1);
-  transition: box-shadow var(--dur) var(--ease), transform var(--dur) var(--ease);
-}
-
-.wx-note-card:hover,
-.wx-pool-card:hover {
-  box-shadow: var(--sh-2);
-  transform: translateY(-1px);
-}
-
 .wx-quota-bar {
-  border-radius: 999px;
-  overflow: hidden;
+  background: var(--ant-fill) !important;
+  border-radius: var(--ant-radius-xs) !important;
+  height: 4px !important;
+  box-shadow: none !important;
 }
+.wx-quota-bar > div {
+  background: var(--ant-accent) !important;
+  border-radius: var(--ant-radius-xs);
+}
+.wx-quota-bar.healthy > div,
+.wx-stage-quota-pill.healthy { color: var(--ant-status-done) !important; }
 
-/* ---------- 12. 动效兜底（系统减弱动效时） ---------- */
-@media (prefers-reduced-motion: reduce) {
-  .btn,
-  .btn:hover,
-  .btn:active,
-  .wx-rail-btn,
-  .wx-rail-util-btn,
-  .wx-note-card,
-  .wx-pool-card,
-  .wx-hdr-btn,
-  .wx-drawer-corner-btn,
-  .wx-stage-primary,
-  .right-placeholder,
-  .wx-top-toast,
-  .inline-modal.animate-in,
-  .inline-modal.animate-in .modal-card {
-    animation: none !important;
-    transition: none !important;
-    transform: none !important;
-  }
+/* ---------- 9. 滚动条与杂项（Antumi 式极细滚动条） ---------- */
+.wx-desktop ::-webkit-scrollbar { width: 8px; height: 8px; }
+.wx-desktop ::-webkit-scrollbar-thumb {
+  background: var(--ant-fill-2);
+  border-radius: 4px;
+  border: 2px solid transparent;
+  background-clip: content-box;
 }
+.wx-desktop ::-webkit-scrollbar-thumb:hover { background: var(--ant-text-3); background-clip: content-box; }
+.wx-desktop ::-webkit-scrollbar-track, .wx-desktop ::-webkit-scrollbar-corner { background: transparent; }
+
+/* 列表行内文字统一 13/12/11 三档 */
+.mock-row-name { font-size: 13px; font-weight: 600; color: var(--ant-text); }
+.mock-row-desc { font-size: 11.5px; color: var(--ant-text-3); }
+.mock-row-time { font-size: 11px; color: var(--ant-text-3); }
+.mock-badge { background: var(--ant-danger) !important; border-radius: 999px; font-size: 10px; }
+
+/* 搜索占位与通用输入 */
+.wx-search-input::placeholder,
+.mock-input-box { color: var(--ant-text-3) !important; }

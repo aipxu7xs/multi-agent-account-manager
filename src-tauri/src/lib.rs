@@ -1,5 +1,7 @@
 #[cfg(desktop)]
 mod browser_bridge;
+mod dsh_plugins;
+mod dsh_web;
 mod group_orchestrator;
 mod group_transport;
 #[cfg(desktop)]
@@ -777,6 +779,15 @@ async fn set_desktop_drawer_open(
 }
 
 #[tauri::command]
+async fn set_desktop_stage_hidden(
+  app: AppHandle,
+  mgr: State<'_, Arc<SessionManager>>,
+  hidden: bool,
+) -> Result<(), String> {
+  mgr.set_desktop_stage_hidden(&app, hidden).await
+}
+
+#[tauri::command]
 async fn set_desktop_left_pane_width(
   app: AppHandle,
   mgr: State<'_, Arc<SessionManager>>,
@@ -823,9 +834,9 @@ async fn set_app_language(
   #[cfg(desktop)]
   {
     let (toggle, quit, tooltip) = if english {
-      ("Show / Hide Window", "Quit 叠号", "叠号 · AI Account Manager")
+      ("Show / Hide Window", "Quit user", "user · AI Account Manager")
     } else {
-      ("显示 / 隐藏窗口", "退出叠号", "叠号 · AI 助手账号切换器")
+      ("显示 / 隐藏窗口", "退出user", "user · AI 助手账号切换器")
     };
     let items = app.state::<TrayItems>();
     items.toggle.set_text(toggle).map_err(|err| err.to_string())?;
@@ -2479,7 +2490,7 @@ pub fn run() {
 
         let toggle_item = MenuItem::with_id(app, "tray_toggle", "显示 / 隐藏窗口", true, None::<&str>)?;
         let sep_item = PredefinedMenuItem::separator(app)?;
-        let quit_item = MenuItem::with_id(app, "tray_quit", "退出叠号", true, None::<&str>)?;
+        let quit_item = MenuItem::with_id(app, "tray_quit", "退出user", true, None::<&str>)?;
         let tray_menu = Menu::with_items(app, &[&toggle_item, &sep_item, &quit_item])?;
         let tray_icon = match app.default_window_icon().cloned() {
           Some(icon) => icon,
@@ -2488,7 +2499,7 @@ pub fn run() {
         let _tray = TrayIconBuilder::with_id("main-tray")
           .icon(tray_icon)
           .menu(&tray_menu)
-          .tooltip("叠号 · AI 助手账号切换器")
+          .tooltip("user · AI 助手账号切换器")
           .show_menu_on_left_click(false)
           .on_menu_event(|app_handle, event| match event.id().as_ref() {
             "tray_toggle" => SessionManager::toggle_main_window(app_handle),
@@ -2645,6 +2656,13 @@ pub fn run() {
       Ok(())
     })
     .invoke_handler(tauri::generate_handler![
+      dsh_plugins::dsh_plugins_status,
+      dsh_plugins::dsh_plugin_run,
+      dsh_plugins::list_dsh_connect_plugins,
+      dsh_web::dsh_web_start,
+      dsh_web::dsh_web_stop,
+      dsh_web::dsh_web_status,
+      dsh_web::probe_local_cli_agents,
       get_manager_state,
       select_provider,
       add_account,
@@ -2706,6 +2724,7 @@ pub fn run() {
       set_modal_active,
       set_ui_zoom,
       set_desktop_drawer_open,
+      set_desktop_stage_hidden,
       set_desktop_left_pane_width,
       set_app_theme,
       set_app_language,

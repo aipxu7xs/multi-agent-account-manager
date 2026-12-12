@@ -11445,3 +11445,21 @@ body.wx-col-resizing * {
   flex-shrink: 0;
   margin-top: 2px;
 }
+
+/* 移植自 antumi：窗口失焦时暂停无限循环动画 */
+:root[data-resting] :is(
+  .ghost-icon-btn.spinning svg,
+  .action-icon-btn.spinning svg,
+  .avatar-spinner,
+  .stage-orbit-ring,
+  .progress-bar,
+  .update-progress-fill.indeterminate,
+  .group-pin-icon-btn.is-spinning svg
+) {
+  animation-play-state: paused;
+}
+
+/* 伪元素不能放进 :is()（会被浏览器静默忽略），单独写一条规则 */
+:root[data-resting] .update-dot::after {
+  animation-play-state: paused;
+}

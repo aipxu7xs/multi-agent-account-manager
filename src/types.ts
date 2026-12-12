@@ -668,3 +668,61 @@ export interface CommunityQrInfo {
   updatedAt: string | null;
   source: string;
 }
+
+/* ---------- DSH 插件桥（本地 DeepSeek Harness profile 插件清单） ---------- */
+export interface DshPluginDep {
+  name: string;
+  spec: string;
+  source: "dependencies" | "bundles";
+}
+
+export interface DshProfileSummary {
+  name: string;
+  dir: string;
+  exists: boolean;
+  deps: DshPluginDep[];
+}
+
+export interface DshRuntimeInfo {
+  ok: boolean;
+  dsh_home: string;
+  dsh_entry: string | null;
+  node_bin: string | null;
+  pnpm_entry: string | null;
+  version: string | null;
+  problems: string[];
+}
+
+export interface DshPluginsStatus {
+  runtime: DshRuntimeInfo;
+  profiles: DshProfileSummary[];
+}
+
+export interface DshWebSession {
+  url: string;
+  token: string;
+  port: number;
+  pid: number;
+}
+
+export interface DshWebStatus {
+  running: boolean;
+  url: string | null;
+  port: number | null;
+  pid: number | null;
+  uptime_secs: number | null;
+}
+
+export interface LocalCliProbe {
+  name: string;
+  path: string | null;
+  version: string | null;
+}
+
+export interface DshConnectPlugin {
+  name: string;
+  version: string;
+  description: string;
+  bin_entries: string[];
+  profile: string;
+}

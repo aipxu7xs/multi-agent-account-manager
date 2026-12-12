@@ -1,13 +1,14 @@
 {
   "name": "multi-agent-account-manager",
   "private": true,
-  "version": "0.6.2",
+  "version": "0.9.7",
   "type": "module",
   "scripts": {
     "dev": "vite",
     "build": "tsc && vite build",
     "preview": "vite preview",
-    "tauri": "tauri"
+    "tauri": "tauri",
+    "test:bridge": "node scripts/dsh-bridge/test.mjs"
   },
   "dependencies": {
     "@tauri-apps/api": "2.12.5",

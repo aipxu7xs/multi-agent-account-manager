@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-list-dsh-connect-plugins"
+description = "Enables the list_dsh_connect_plugins command without any pre-configured scope."
+commands.allow = ["list_dsh_connect_plugins"]
+
+[[permission]]
+identifier = "deny-list-dsh-connect-plugins"
+description = "Denies the list_dsh_connect_plugins command without any pre-configured scope."
+commands.deny = ["list_dsh_connect_plugins"]

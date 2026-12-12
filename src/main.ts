@@ -1,6 +1,7 @@
 /// <reference types="vite/client" />
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
+import { startBackgroundRest } from "./background-rest";
 import { escapeHtml, getLanguage, setLanguage, t, tBackend, tHtml } from "./i18n";
 
 function localizeProviderName(prov: Pick<ProviderInfo, "name"> | null | undefined): string {
@@ -18,7 +19,7 @@ function localizeAccountAlias(alias: string | null | undefined): string {
   return clean === "已登录账号" ? t("已登录账号") : (alias ?? "");
 }
 import "./styles.css";
-import "./ui-refactor.css";
+import "./antumi.css";
 import type {
   AccountKey,
   AccountRecord,
@@ -32,6 +33,10 @@ import type {
   DirectChatTopic,
   DirectUploadAttachment,
   DownloadNoticeEvent,
+  DshPluginsStatus,
+  DshProfileSummary,
+  DshWebSession,
+  DshWebStatus,
   ExternalAgentKind,
   ExternalAgentRecord,
   ExportSyncBundleResponse,
@@ -55,6 +60,8 @@ import type {
   CloudSyncPushResult,
   CloudSyncTestResult,
   LanSyncShareInfo,
+  DshConnectPlugin,
+  LocalCliProbe,
   ManagerSnapshot,
   NotificationClickTarget,
   PromptTemplate,
@@ -267,6 +274,12 @@ type ModalMode =
       commandDraft: string;
       argsDraft: string;
       workdirDraft: string;
+      cliProbes?: LocalCliProbe[] | null;
+      cliProbeLoading?: boolean;
+      cliProbeError?: boolean;
+      dshPlugins?: DshConnectPlugin[] | null;
+      dshPluginsLoading?: boolean;
+      dshPluginsError?: boolean;
       error?: string;
       saving?: boolean;
     }
@@ -1184,13 +1197,13 @@ const EXTERNAL_AGENT_PRESETS: Array<{
     args: "",
   },
   {
-    label: "Claude CLI",
+    label: "Claude Code",
     kind: "local_cli",
     name: "Claude-Code",
     baseUrl: "",
     model: "",
     command: "claude",
-    args: "-p",
+    args: "-p --output-format text {prompt}",
   },
   {
     label: "Codex CLI",
@@ -1200,6 +1213,60 @@ const EXTERNAL_AGENT_PRESETS: Array<{
     model: "",
     command: "codex",
     args: "exec {prompt}",
+  },
+  {
+    label: "Codex CLI (JSON)",
+    kind: "local_cli",
+    name: "Codex-CLI-JSON",
+    baseUrl: "",
+    model: "",
+    command: "codex",
+    args: "exec --json {prompt}",
+  },
+  {
+    label: "Gemini CLI",
+    kind: "local_cli",
+    name: "Gemini-CLI",
+    baseUrl: "",
+    model: "",
+    command: "gemini",
+    args: "-p {prompt}",
+  },
+  {
+    label: "DSH headless",
+    kind: "local_cli",
+    name: "DSH-Headless",
+    baseUrl: "",
+    model: "",
+    command: "dsh",
+    args: "headless {prompt}",
+  },
+  {
+    label: "Aider",
+    kind: "local_cli",
+    name: "Aider",
+    baseUrl: "",
+    model: "",
+    command: "aider",
+    args: "--message {prompt}",
+  },
+  {
+    label: "OpenCode",
+    kind: "local_cli",
+    name: "OpenCode",
+    baseUrl: "",
+    model: "",
+    command: "opencode",
+    args: "run {prompt}",
+  },
+  {
+    label: "Antigravity (agy)",
+    kind: "local_cli",
+    name: "Antigravity",
+    baseUrl: "",
+    model: "",
+    command: "agy",
+    args: "-p {prompt} --mode plan",
   },
 ];
 
@@ -1213,6 +1280,7 @@ const ICON_THEME_DARK = `<svg width="15" height="15" viewBox="0 0 24 24" fill="n
 const ICON_THEME_LIGHT = `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><line x1="12" y1="2" x2="12" y2="4"/><line x1="12" y1="20" x2="12" y2="22"/><line x1="4.93" y1="4.93" x2="6.34" y2="6.34"/><line x1="17.66" y1="17.66" x2="19.07" y2="19.07"/><line x1="2" y1="12" x2="4" y2="12"/><line x1="20" y1="12" x2="22" y2="12"/><line x1="6.34" y1="17.66" x2="4.93" y2="19.07"/><line x1="19.07" y1="4.93" x2="17.66" y2="6.34"/></svg>`;
 const ICON_THEME_SYSTEM = `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="3" width="20" height="14" rx="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/></svg>`;
 const ICON_BOLT = `<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>`;
+const ICON_PLUG = `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M9 2v6"/><path d="M15 2v6"/><path d="M6 8h12v5a6 6 0 0 1-6 6 6 6 0 0 1-6-6V8z"/><path d="M12 19v3"/></svg>`;
 const ICON_SORT = `<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18"/><path d="M6 12h12"/><path d="M10 18h4"/></svg>`;
 const ICON_GROUP = `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/><path d="M8 10h.01"/><path d="M12 10h.01"/><path d="M16 10h.01"/></svg>`;
 const ICON_PIN = `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m19 21-7-4-7 4V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v16z"/><line x1="12" x2="12" y1="7" y2="13"/><line x1="15" x2="9" y1="10" y2="10"/></svg>`;
@@ -1963,8 +2031,32 @@ function setChatPlatformFilter(next: string): void {
 }
 
 const mobileCollapsedGroups = new Set<string>(loadStringSetStorage(MOBILE_COLLAPSED_GROUPS_KEY));
-type DesktopTab = "chats" | "contacts" | "pools" | "notes";
+type DesktopTab = "chats" | "contacts" | "pools" | "notes" | "plugins";
 let desktopTab: DesktopTab = "chats";
+let dshPluginsStatus: DshPluginsStatus | null = null;
+let dshPluginsLoaded = false;
+let dshPluginsLoading = false;
+let dshPluginBusy = false;
+type DshPluginProfile = "web" | "desktop";
+type DshPluginLogEntry = {
+  text: string;
+  hint?: string;
+  allowVersion?: {
+    profile: DshPluginProfile;
+    packageSpec: string;
+    retryArgs: string[];
+  };
+};
+let dshPluginProfile: "web" | "desktop" = "web";
+const dshPluginLog: DshPluginLogEntry[] = [];
+let dshPendingExpanded = false;
+let dshWebStatus: DshWebStatus | null = null;
+let dshWebSession: DshWebSession | null = null;
+let dshWebStatusLoaded = false;
+let dshWebStatusLoading = false;
+let dshWebStarting = false;
+let dshWebStopping = false;
+let dshWebError = "";
 let desktopSearchQuery = "";
 let desktopQuickMenuOpen = false;
 let desktopDrawerOpen = false;
@@ -2569,7 +2661,7 @@ async function openCommunityModal(force = false): Promise<void> {
 }
 
 function renderAppLogoSvg(className: string): string {
-  return `<svg class="${className}" viewBox="0 0 512 512" aria-label="叠号" role="img"><rect x="20" y="20" width="472" height="472" rx="112" fill="#1556E8"/><rect x="127" y="130" width="302" height="210" rx="36" fill="#65DED0"/><rect x="83" y="172" width="302" height="210" rx="36" fill="#F7FAFF"/><circle cx="234" cy="247" r="33" fill="#1556E8"/><path d="M 167 333 C 167 308 190 290 220 290 H 248 C 278 290 301 308 301 333 Q 301 342 292 342 H 176 Q 167 342 167 333 Z" fill="#1556E8"/></svg>`;
+  return `<svg class="${className}" viewBox="0 0 512 512" aria-label="user" role="img"><rect x="20" y="20" width="472" height="472" rx="112" fill="#1556E8"/><rect x="127" y="130" width="302" height="210" rx="36" fill="#65DED0"/><rect x="83" y="172" width="302" height="210" rx="36" fill="#F7FAFF"/><circle cx="234" cy="247" r="33" fill="#1556E8"/><path d="M 167 333 C 167 308 190 290 220 290 H 248 C 278 290 301 308 301 333 Q 301 342 292 342 H 176 Q 167 342 167 333 Z" fill="#1556E8"/></svg>`;
 }
 
 function normalizeCloudProviderUi(provider?: CloudSyncProvider | null): "self_hosted" | "webdav" {
@@ -2640,6 +2732,131 @@ function getCloudSyncIndicator(state: ManagerSnapshot): {
   return null;
 }
 
+let statusbarProxyBound = false;
+
+function bindStatusbarProxies(): void {
+  if (statusbarProxyBound) return;
+  statusbarProxyBound = true;
+  document.addEventListener("click", (event) => {
+    const target = event.target as HTMLElement | null;
+
+    const bridgeCopyBtn = target?.closest<HTMLElement>("[data-dsh-bridge-copy]");
+    if (bridgeCopyBtn) {
+      event.preventDefault();
+      const copyTargetId = bridgeCopyBtn.dataset.dshBridgeCopy ?? "";
+      const copyText = copyTargetId
+        ? (document.getElementById(copyTargetId)?.textContent ?? "")
+        : "";
+      void copyTextWithFlash(copyText, bridgeCopyBtn);
+      return;
+    }
+
+    const bridgeCheckBtn = target?.closest<HTMLButtonElement>("#dsh-bridge-check-btn");
+    if (bridgeCheckBtn) {
+      event.preventDefault();
+      void checkDshBridge(bridgeCheckBtn);
+      return;
+    }
+
+    const dshWebBtn = target?.closest<HTMLElement>("[data-dshweb-action]");
+    if (dshWebBtn) {
+      event.preventDefault();
+      const action = dshWebBtn.dataset.dshwebAction ?? "";
+      if (action === "start") {
+        void startDshWeb();
+      } else if (action === "stop") {
+        void stopDshWeb();
+      } else if (action === "open") {
+        void openDshWeb();
+      } else if (action === "copy") {
+        const copyTarget = dshWebBtn.dataset.dshwebCopy ?? "";
+        if (copyTarget === "url") {
+          const url =
+            document.querySelector<HTMLInputElement>("#dsh-web-url-input")?.value ||
+            getDshWebFullUrl();
+          void copyTextWithFlash(url, dshWebBtn);
+        }
+      }
+      return;
+    }
+
+    const dshBtn = target?.closest<HTMLElement>("[data-dsh-action]");
+    if (dshBtn) {
+      event.preventDefault();
+      const action = dshBtn.dataset.dshAction ?? "";
+      const profile: DshPluginProfile = dshBtn.dataset.dshProfile === "desktop" ? "desktop" : "web";
+      const pkg = dshBtn.dataset.dshPkg ?? "";
+      if (action === "refresh") {
+        void refreshDshPlugins();
+        void refreshDshWebStatus();
+      } else if (action === "switch-profile") {
+        if (dshPluginProfile !== profile) {
+          dshPluginProfile = profile;
+          rerenderPreservingScroll();
+        }
+      } else if (action === "toggle-pending") {
+        dshPendingExpanded = !dshPendingExpanded;
+        rerenderPreservingScroll();
+      } else if (action === "allow-version") {
+        const logIndex = Number(dshBtn.dataset.dshLogIndex ?? "-1");
+        if (Number.isInteger(logIndex)) void allowDshPluginVersion(logIndex);
+      } else if (profile === "desktop") {
+        return;
+      } else if (action === "remove" && pkg) {
+        void runDshPluginAction(profile, ["remove", pkg]);
+      } else if (action === "add-one" && pkg) {
+        void runDshPluginAction(profile, ["add", pkg]);
+      } else if (action === "sync-all") {
+        void syncAllDshPlugins(profile);
+      } else if (action === "add-input") {
+        const input = document.querySelector<HTMLInputElement>("#dsh-plugin-add-input");
+        const names = (input?.value ?? "").trim().split(/\s+/).filter(Boolean);
+        if (names.length) {
+          if (input) input.value = "";
+          void runDshPluginAction(profile, ["add", ...names]);
+        }
+      }
+      return;
+    }
+
+    const host = target?.closest<HTMLElement>("[data-sb-proxy]");
+    const proxyId = host?.dataset.sbProxy;
+    if (!host || !proxyId) return;
+    event.preventDefault();
+    document.getElementById(proxyId)?.click();
+  });
+}
+
+function renderDesktopWindowBrand(): string {
+  return `
+    <div class="wx-window-brand">
+      <span class="wx-wb-name" data-wx-drag="1">user</span>
+      <button class="wx-wb-btn" type="button" data-sb-proxy="settings-btn" title="${tHtml("托盘常驻与全局快捷键设置")}">${ICON_SETTINGS}</button>
+    </div>
+  `;
+}
+
+function renderDesktopStatusbar(state: ManagerSnapshot): string {
+  const syncInd = getCloudSyncIndicator(state);
+  const dotClass = syncInd ? syncInd.dotClass : "idle";
+  const syncText = syncInd ? syncInd.badgeText : t("本地模式");
+  const syncTip = syncInd ? syncInd.tooltip : t("跨设备多端加密同步");
+  const accountCount = state.accounts.length;
+  const adapterCount = state.providers.filter((p) => p.enabled).length;
+  const unread = totalUnreadCount();
+  return `
+    <footer class="wx-statusbar" data-wx-drag="1">
+      <span class="wx-sb-chip" title="${escapeHtml(syncTip)}"><span class="wx-sb-dot ${dotClass}"></span>${escapeHtml(syncText)}</span>
+      <span class="wx-sb-chip" title="${tHtml("已登录账号数量")}">${tHtml("账号")} <b>${accountCount}</b></span>
+      <span class="wx-sb-chip" title="${tHtml("已启用适配器数量")}">${tHtml("适配器")} <b>${adapterCount}</b></span>
+      <span class="wx-sb-chip" title="${tHtml("全部会话未读消息")}">${tHtml("未读")} <b class="${unread > 0 ? "is-accent" : ""}">${unread}</b></span>
+      <span class="wx-sb-gap"></span>
+      <button class="wx-sb-btn" type="button" data-sb-proxy="theme-toggle-btn" title="${tHtml("外观主题：{0}（点击切换）", themeLabel(themeMode))}">${themeIcon(themeMode)}</button>
+      <button class="wx-sb-btn" type="button" data-sb-proxy="settings-btn" title="${tHtml("托盘常驻与全局快捷键设置")}">${ICON_SETTINGS}</button>
+    </footer>
+  `;
+}
+
 function renderDesktopLeftRail(state: ManagerSnapshot): string {
   const enabledProviders = new Set(state.providers.filter((p) => p.enabled).map((p) => p.id));
   const anyGroupNeedsAuth = state.groupChats.some(groupHasNeedsAuth);
@@ -2655,7 +2872,7 @@ function renderDesktopLeftRail(state: ManagerSnapshot): string {
   return `
     <aside class="wx-rail" data-wx-drag="1">
       <div class="wx-rail-drag-spacer" data-wx-drag="1"></div>
-      <div class="wx-rail-brand" data-wx-drag="1" title="${tHtml("叠号 · AI 助手多账号工作台")}">
+      <div class="wx-rail-brand" data-wx-drag="1" title="${tHtml("user · AI 助手多账号工作台")}">
         ${renderAppLogoSvg("wx-rail-brand-img")}
       </div>
       <nav class="wx-rail-nav" aria-label="${tHtml("主导航")}">
@@ -2679,6 +2896,10 @@ function renderDesktopLeftRail(state: ManagerSnapshot): string {
             ${ICON_NOTEBOOK}
           </span>
           <span class="wx-rail-label">${tHtml("笔记本")}</span>
+        </button>
+        <button class="wx-rail-btn ${desktopTab === "plugins" ? "active" : ""}" data-desktop-tab="plugins" title="${tHtml("DSH 插件（本地 DeepSeek Harness profile）")}" type="button">
+          <span class="wx-rail-icon">${ICON_PLUG}</span>
+          <span class="wx-rail-label">${tHtml("插件")}</span>
         </button>
       </nav>
       <div class="wx-rail-footer">
@@ -3541,6 +3762,630 @@ function renderDesktopNotesTab(state: ManagerSnapshot, query: string): string {
   `;
 }
 
+/* ---------- DSH 插件页（profile 清单 + 安装/卸载/同步） ---------- */
+function dshProfileSummary(name: string): DshProfileSummary | undefined {
+  return dshPluginsStatus?.profiles.find((p) => p.name === name);
+}
+
+function dshPendingSyncNames(profile: DshPluginProfile): string[] {
+  const target = new Set((dshProfileSummary(profile)?.deps ?? []).map((d) => d.name));
+  const sourceProfile: DshPluginProfile = profile === "web" ? "desktop" : "web";
+  return (dshProfileSummary(sourceProfile)?.deps ?? [])
+    .map((d) => d.name)
+    .filter((name) => !target.has(name));
+}
+
+function dshPendingRisk(name: string): { label: string; external: boolean } {
+  if (name.startsWith("@deepseek-ai/")) return { label: t("官方"), external: false };
+  if (name.startsWith("dsh-") || /^@[^/]+\/dsh-/.test(name)) {
+    return { label: t("社区"), external: false };
+  }
+  return { label: t("外部"), external: true };
+}
+
+async function refreshDshPlugins(): Promise<void> {
+  try {
+    dshPluginsStatus = await invoke<DshPluginsStatus>("dsh_plugins_status");
+    dshPluginsLoaded = true;
+  } catch (err) {
+    dshPluginsLoaded = true;
+    dshPluginLog.unshift({ text: t("读取插件清单失败：{0}", String(err)) });
+  }
+  rerenderPreservingScroll();
+}
+
+function parseDshAllowVersionSpec(errorText: string): string | null {
+  if (!errorText.includes("allow-version")) return null;
+  return (
+    errorText.match(/((?:@[a-z0-9._-]+\/)?[a-z0-9._-]+@[0-9][0-9a-z.+-]*)/i)?.[1] ?? null
+  );
+}
+
+function dshPluginFailureHint(errorText: string): string | undefined {
+  if (/ENGINE_INCOMPATIBLE|is incompatible with dsh/i.test(errorText)) {
+    const requiredVersion =
+      errorText.match(/>=\s*([0-9][0-9a-z.+-]*)/i)?.[1] ?? "?";
+    return t(
+      "该插件要求 dsh ≥ {0}，当前 {1}",
+      requiredVersion,
+      dshPluginsStatus?.runtime.version ?? "?"
+    );
+  }
+  if (/404|not found|ERR_PNPM_FETCH_404/i.test(errorText)) {
+    return t("包名可能拼错，或该插件未发布到 npm");
+  }
+  if (/ENOTFOUND|ETIMEDOUT|ECONNREFUSED/i.test(errorText)) {
+    return t("网络不可达（本机若走代理，请确认 pnpm 能出网）");
+  }
+  return undefined;
+}
+
+function makeDshPluginFailureEntry(
+  profile: DshPluginProfile,
+  args: string[],
+  errorText: string,
+  displayText = errorText
+): DshPluginLogEntry {
+  const entry: DshPluginLogEntry = {
+    text: displayText,
+    hint: dshPluginFailureHint(errorText),
+  };
+  if (args[0] !== "add" && args[0] !== "install") return entry;
+  const packageSpec = parseDshAllowVersionSpec(errorText);
+  if (!packageSpec) return entry;
+  const packageName = packageSpec.slice(0, packageSpec.lastIndexOf("@"));
+  if (!packageName) return entry;
+  entry.allowVersion = {
+    profile,
+    packageSpec,
+    retryArgs: [args[0], packageName],
+  };
+  return entry;
+}
+
+async function runDshPluginAction(
+  profile: DshPluginProfile,
+  args: string[]
+): Promise<boolean> {
+  if (dshPluginBusy || args.length < 2 || profile === "desktop") return false;
+  dshPluginBusy = true;
+  dshPluginLog.unshift({ text: `$ dsh plugin --profile ${profile} ${args.join(" ")}` });
+  rerenderPreservingScroll();
+  try {
+    const out = await invoke<string>("dsh_plugin_run", { profile, args });
+    if (out.trim()) dshPluginLog.unshift({ text: out.trim() });
+    return true;
+  } catch (err) {
+    const errorText = String(err);
+    dshPluginLog.unshift(makeDshPluginFailureEntry(profile, args, errorText));
+    return false;
+  } finally {
+    dshPluginBusy = false;
+    await refreshDshPlugins();
+  }
+}
+
+async function allowDshPluginVersion(logIndex: number): Promise<void> {
+  const retry = dshPluginLog[logIndex]?.allowVersion;
+  const runtimeVersion = dshPluginsStatus?.runtime.version;
+  if (
+    !retry ||
+    !runtimeVersion ||
+    dshPluginBusy ||
+    dshPluginProfile === "desktop" ||
+    retry.profile === "desktop"
+  ) {
+    return;
+  }
+  const allowed = await runDshPluginAction(retry.profile, [
+    "allow-version",
+    retry.packageSpec,
+    "--dsh-version",
+    runtimeVersion,
+    "--accept-risk",
+  ]);
+  if (allowed) await runDshPluginAction(retry.profile, retry.retryArgs);
+}
+
+async function syncAllDshPlugins(profile: DshPluginProfile): Promise<void> {
+  if (dshPluginBusy || profile === "desktop") return;
+  const names = dshPendingSyncNames(profile);
+  if (!names.length) return;
+  dshPluginBusy = true;
+  rerenderPreservingScroll();
+  try {
+    for (const name of names) {
+      try {
+        await invoke<string>("dsh_plugin_run", { profile, args: ["add", name] });
+        dshPluginLog.unshift({ text: `+ ${name}` });
+      } catch (err) {
+        const errorText = String(err);
+        const firstLine =
+          errorText.split(/\r?\n/).find((line) => line.trim())?.trim() || t("未知错误");
+        dshPluginLog.unshift(
+          makeDshPluginFailureEntry(
+            profile,
+            ["add", name],
+            errorText,
+            `! ${name}：${firstLine}`
+          )
+        );
+      }
+    }
+  } finally {
+    dshPluginBusy = false;
+    await refreshDshPlugins();
+  }
+}
+
+function renderDshPluginLogHtml(): string {
+  if (!dshPluginLog.length) {
+    return `<div class="wx-plugin-log-empty">${tHtml("尚无操作记录")}</div>`;
+  }
+  return dshPluginLog
+    .slice(0, 12)
+    .map((entry, index) => {
+      const retry = entry.allowVersion;
+      const canAllowVersion =
+        retry && dshPluginsStatus?.runtime.version && retry.profile !== "desktop";
+      return `<div class="wx-plugin-log-entry">
+        <pre class="wx-plugin-log-line">${escapeHtml(entry.text)}</pre>
+        ${entry.hint ? `<div class="wx-plugin-log-hint">${escapeHtml(entry.hint)}</div>` : ""}
+        ${
+          canAllowVersion
+            ? `<button class="wx-plugin-mini-btn wx-plugin-allow-btn" data-dsh-action="allow-version" data-dsh-log-index="${index}" type="button" ${dshPluginBusy || dshPluginProfile === "desktop" ? "disabled" : ""}>${tHtml("允许 {0} 并重试", escapeHtml(retry.packageSpec))}</button>`
+            : ""
+        }
+      </div>`;
+    })
+    .join("");
+}
+
+function syncDesktopStageVisibility(): void {
+  void invoke("set_desktop_stage_hidden", { hidden: desktopTab === "plugins" }).catch(() => {});
+}
+
+function ensureDshPluginsLoaded(): void {
+  if (dshPluginsLoaded || dshPluginsLoading) return;
+  dshPluginsLoading = true;
+  void refreshDshPlugins().finally(() => {
+    dshPluginsLoading = false;
+  });
+}
+
+function renderDesktopPluginsTab(): string {
+  if (!dshPluginsStatus) {
+    ensureDshPluginsLoaded();
+    return `<div class="wx-list-scroll"><div class="wx-plugin-loading">${tHtml("正在读取 DSH 插件清单…")}</div></div>`;
+  }
+  const runtime = dshPluginsStatus.runtime;
+  const profile = dshPluginProfile;
+  const sourceProfile: DshPluginProfile = profile === "web" ? "desktop" : "web";
+  const selected = dshProfileSummary(profile);
+  const pending = dshPendingSyncNames(profile);
+  const keyword = desktopSearchQuery.trim().toLowerCase();
+  const installed = (selected?.deps ?? []).filter(
+    (d) => !keyword || d.name.toLowerCase().includes(keyword)
+  );
+  const syncable = pending.filter((name) => !keyword || name.toLowerCase().includes(keyword));
+  const visibleSyncable = dshPendingExpanded ? syncable : syncable.slice(0, 6);
+  const hiddenSyncCount = Math.max(0, syncable.length - visibleSyncable.length);
+  const readOnly = profile === "desktop";
+  const writeDisabled = dshPluginBusy || readOnly;
+  const installedRows = installed.length
+    ? installed
+        .map(
+          (dep) => `
+        <div class="wx-plugin-row">
+          <span class="wx-plugin-name">${escapeHtml(dep.name)}</span>
+          <span class="wx-plugin-spec">${escapeHtml(dep.spec)}</span>
+          ${
+            dep.source === "bundles"
+              ? `<span style="font-size:10.5px;color:var(--text-faint);flex:0 0 auto">${tHtml("内置")}</span>`
+              : `<button class="wx-plugin-mini-btn danger" data-dsh-action="remove" data-dsh-profile="${profile}" data-dsh-pkg="${escapeHtml(dep.name)}" ${writeDisabled ? "disabled" : ""} type="button">${tHtml("卸载")}</button>`
+          }
+        </div>`
+        )
+        .join("")
+    : `<div class="wx-plugin-empty">${tHtml("{0} profile 还没有插件", profile)}</div>`;
+  const syncRows = syncable.length
+    ? `${visibleSyncable
+        .map((name) => {
+          const risk = dshPendingRisk(name);
+          return `
+        <div class="wx-plugin-row">
+          <span class="wx-plugin-name">${escapeHtml(name)}</span>
+          <span class="wx-plugin-risk ${risk.external ? "external" : ""}">${escapeHtml(risk.label)}</span>
+          <button class="wx-plugin-mini-btn" data-dsh-action="add-one" data-dsh-profile="${profile}" data-dsh-pkg="${escapeHtml(name)}" ${writeDisabled ? "disabled" : ""} type="button">${tHtml("装到 {0}", profile)}</button>
+        </div>`;
+        })
+        .join("")}${hiddenSyncCount ? `<div class="wx-plugin-more">${tHtml("还有 {0} 个", hiddenSyncCount)}</div>` : ""}`
+    : `<div class="wx-plugin-empty">${tHtml("{0} 的插件已全部同步", sourceProfile)}</div>`;
+
+  return `
+    <div class="wx-list-scroll">
+      <div class="wx-plugin-meta">
+        <span class="wx-plugin-meta-dot ${runtime.ok ? "ok" : "bad"}"></span>
+        ${tHtml("DSH {0} · {1} profile", runtime.version ?? "?", profile)}
+        <button class="wx-plugin-mini-btn" data-dsh-action="refresh" type="button">${tHtml("刷新")}</button>
+      </div>
+      <div class="wx-plugin-section">
+        <div class="wx-plugin-section-head">${tHtml("已装")} <b>${installed.length}</b></div>
+        ${installedRows}
+      </div>
+      <div class="wx-plugin-section">
+        <div class="wx-plugin-section-head">
+          ${tHtml("{0} 独有", sourceProfile)} <b>${pending.length}</b>
+          <div class="wx-plugin-section-actions">
+            ${syncable.length > 6 ? `<button class="wx-plugin-mini-btn" data-dsh-action="toggle-pending" aria-expanded="${dshPendingExpanded}" type="button">${dshPendingExpanded ? t("收起") : t("全部展开")}</button>` : ""}
+            <button class="wx-plugin-mini-btn" data-dsh-action="sync-all" data-dsh-profile="${profile}" ${writeDisabled || !pending.length ? "disabled" : ""} type="button">${tHtml("全部同步")}</button>
+          </div>
+        </div>
+        ${syncRows}
+      </div>
+    </div>
+  `;
+}
+
+const DSH_BRIDGE_HTTP_COMMAND = "node scripts/dsh-bridge/bridge.mjs --mode http --port 7717";
+const DSH_BRIDGE_MCP_COMMAND = "node scripts/dsh-bridge/bridge.mjs --mode mcp";
+const DSH_BRIDGE_REPO_PLACEHOLDER = "/PATH/TO/multi-agent-account-manager";
+
+function inferDshBridgeRepoPath(): string | null {
+  let locationPath = "";
+  if (window.location.protocol === "file:") {
+    try {
+      locationPath = decodeURIComponent(window.location.pathname);
+    } catch {
+      locationPath = window.location.pathname;
+    }
+  }
+  const candidates = [
+    locationPath,
+    dshPluginsStatus?.runtime.dsh_entry ?? "",
+    dshPluginsStatus?.runtime.dsh_home ?? "",
+    ...(dshPluginsStatus?.profiles ?? []).map((item) => item.dir),
+  ];
+  for (const candidate of candidates) {
+    const normalized = candidate.trim().replace(/\\/g, "/");
+    const match = normalized.match(/^(.*\/multi-agent-account-manager)(?:\/|$)/);
+    if (!match?.[1]) continue;
+    return match[1].replace(/^\/(?=[A-Za-z]:\/)/, "");
+  }
+  return null;
+}
+
+async function checkDshBridge(button: HTMLButtonElement): Promise<void> {
+  const status = document.querySelector<HTMLElement>("#dsh-bridge-status");
+  if (!status || button.disabled) return;
+  button.disabled = true;
+  button.textContent = t("检查中…");
+  status.classList.remove("is-ok");
+  status.textContent = t("正在检查 Bridge…");
+  const controller = new AbortController();
+  let timedOut = false;
+  const timeoutId = window.setTimeout(() => {
+    timedOut = true;
+    controller.abort();
+  }, 2000);
+  const showUnavailable = () => {
+    status.classList.remove("is-ok");
+    status.textContent = t("Bridge 未运行（按上面命令启动）");
+  };
+  try {
+    const response = await fetch("http://127.0.0.1:7717/health", {
+      signal: controller.signal,
+      cache: "no-store",
+    });
+    if (!response.ok) {
+      showUnavailable();
+      return;
+    }
+    let health: { ok?: boolean; dshVersion?: string } | null;
+    try {
+      health = (await response.json()) as { ok?: boolean; dshVersion?: string } | null;
+    } catch {
+      showUnavailable();
+      return;
+    }
+    if (!health || health.ok !== true) {
+      showUnavailable();
+      return;
+    }
+    status.classList.add("is-ok");
+    status.textContent = t("Bridge 运行中 · dsh {0}", health.dshVersion || "?");
+  } catch (error) {
+    if (timedOut || (error instanceof DOMException && error.name === "AbortError")) {
+      showUnavailable();
+    } else {
+      status.classList.remove("is-ok");
+      status.textContent = t("CSP 限制，请在终端验证");
+    }
+  } finally {
+    window.clearTimeout(timeoutId);
+    if (button.isConnected) {
+      button.disabled = false;
+      button.textContent = t("检查 Bridge");
+    }
+  }
+}
+
+function formatDshWebUptime(secs: number | null): string {
+  const safe = typeof secs === "number" && Number.isFinite(secs) && secs >= 0 ? Math.floor(secs) : 0;
+  if (safe < 60) return t("{0} 秒", safe);
+  const mins = Math.floor(safe / 60);
+  const remSecs = safe % 60;
+  if (mins < 60) {
+    return remSecs > 0 ? t("{0} 分 {1} 秒", mins, remSecs) : t("{0} 分钟", mins);
+  }
+  const hours = Math.floor(mins / 60);
+  const remMins = mins % 60;
+  return remMins > 0 ? t("{0} 小时 {1} 分", hours, remMins) : t("{0} 小时", hours);
+}
+
+function getDshWebFullUrl(): string {
+  const base = (dshWebStatus?.url ?? dshWebSession?.url ?? "").trim().replace(/\/+$/, "");
+  const port = dshWebStatus?.port ?? dshWebSession?.port ?? null;
+  const resolvedBase = base || (port !== null ? `http://127.0.0.1:${port}` : "");
+  if (!resolvedBase) return "";
+  const token = dshWebSession?.token?.trim() ?? "";
+  if (!token || resolvedBase.includes("?token=")) return resolvedBase;
+  return `${resolvedBase}/?token=${token}`;
+}
+
+async function refreshDshWebStatus(): Promise<void> {
+  try {
+    const status = await invoke<DshWebStatus>("dsh_web_status");
+    dshWebStatus = status;
+    dshWebStatusLoaded = true;
+    if (!status.running) {
+      dshWebSession = null;
+    } else if (
+      dshWebSession &&
+      status.pid !== null &&
+      dshWebSession.pid !== status.pid
+    ) {
+      dshWebSession = null;
+    }
+    dshWebError = "";
+  } catch (err) {
+    dshWebStatusLoaded = true;
+    dshWebError = String(err);
+  }
+  rerenderPreservingScroll();
+}
+
+function ensureDshWebStatusLoaded(): void {
+  if (dshWebStatusLoaded || dshWebStatusLoading) return;
+  dshWebStatusLoading = true;
+  void refreshDshWebStatus().finally(() => {
+    dshWebStatusLoading = false;
+  });
+}
+
+async function startDshWeb(): Promise<void> {
+  if (dshWebStarting || dshWebStopping) return;
+  dshWebStarting = true;
+  dshWebError = "";
+  rerenderPreservingScroll();
+  try {
+    const session = await invoke<DshWebSession>("dsh_web_start", { port: null });
+    dshWebSession = session;
+    dshWebStatus = {
+      running: true,
+      url: session.url,
+      port: session.port,
+      pid: session.pid,
+      uptime_secs: 0,
+    };
+    dshWebStatusLoaded = true;
+  } catch (err) {
+    dshWebError = String(err);
+  } finally {
+    dshWebStarting = false;
+    rerenderPreservingScroll();
+  }
+}
+
+async function stopDshWeb(): Promise<void> {
+  if (dshWebStarting || dshWebStopping) return;
+  dshWebStopping = true;
+  dshWebError = "";
+  rerenderPreservingScroll();
+  try {
+    await invoke<void>("dsh_web_stop");
+    dshWebSession = null;
+    dshWebStatus = {
+      running: false,
+      url: null,
+      port: null,
+      pid: null,
+      uptime_secs: null,
+    };
+    dshWebStatusLoaded = true;
+  } catch (err) {
+    dshWebError = String(err);
+  } finally {
+    dshWebStopping = false;
+    rerenderPreservingScroll();
+  }
+}
+
+async function openDshWeb(): Promise<void> {
+  const url = getDshWebFullUrl();
+  if (!url) return;
+  dshWebError = "";
+  try {
+    await invoke<void>("open_external_url", { url });
+  } catch (err) {
+    dshWebError = String(err);
+    rerenderPreservingScroll();
+  }
+}
+
+function renderDshWebCard(): string {
+  const running = Boolean(dshWebStatus?.running);
+  const port = dshWebStatus?.port ?? dshWebSession?.port ?? null;
+  const fullUrl = running ? getDshWebFullUrl() : "";
+  const uptime = running ? formatDshWebUptime(dshWebStatus?.uptime_secs ?? 0) : "";
+  const errorHtml = dshWebError
+    ? `<p class="wx-dshweb-error" role="status" aria-live="polite">${escapeHtml(dshWebError)}</p>`
+    : "";
+
+  if (!running) {
+    return `
+      <section class="wx-plugin-card wx-plugin-dshweb">
+        <h3>${tHtml("DSH Web UI")}</h3>
+        <div class="wx-dshweb-idle-row">
+          <p class="wx-dshweb-desc">${tHtml("启动 DSH 的完整 Web 界面（含插件市场）")}</p>
+          <button class="wx-plugin-mini-btn primary" data-dshweb-action="start" type="button" ${dshWebStarting ? "disabled" : ""}>${dshWebStarting ? tHtml("启动中…") : tHtml("启动")}</button>
+        </div>
+        ${errorHtml}
+      </section>
+    `;
+  }
+
+  return `
+    <section class="wx-plugin-card wx-plugin-dshweb">
+      <h3>${tHtml("DSH Web UI")}</h3>
+      <div class="wx-dshweb-status-row">
+        <span class="wx-plugin-meta-dot ok"></span>
+        <span>${tHtml("运行中 · 端口 {0} · 已运行 {1}", port ?? "?", escapeHtml(uptime))}</span>
+      </div>
+      <div class="wx-dshweb-url-row">
+        <input id="dsh-web-url-input" class="wx-plugin-input wx-dshweb-url-input" type="text" readonly value="${escapeHtml(fullUrl)}" aria-label="${tHtml("DSH Web UI 地址")}" />
+        <button class="wx-plugin-mini-btn" data-dshweb-action="copy" data-dshweb-copy="url" type="button" ${!fullUrl || dshWebStopping ? "disabled" : ""}>${tHtml("复制")}</button>
+      </div>
+      <div class="wx-dshweb-actions">
+        <button class="wx-plugin-mini-btn primary" data-dshweb-action="open" type="button" ${!fullUrl || dshWebStopping ? "disabled" : ""}>${tHtml("在浏览器打开")}</button>
+        <button class="wx-plugin-mini-btn danger" data-dshweb-action="stop" type="button" ${dshWebStopping ? "disabled" : ""}>${dshWebStopping ? tHtml("停止中…") : tHtml("停止")}</button>
+      </div>
+      ${errorHtml}
+    </section>
+  `;
+}
+
+function renderDshBridgeCard(): string {
+  const inferredRepoPath = inferDshBridgeRepoPath();
+  const repoPath = inferredRepoPath ?? DSH_BRIDGE_REPO_PLACEHOLDER;
+  const mcpConfig = JSON.stringify(
+    {
+      mcpServers: {
+        "dsh-bridge": {
+          command: "node",
+          args: [`${repoPath}/scripts/dsh-bridge/bridge.mjs`, "--mode", "mcp"],
+        },
+      },
+    },
+    null,
+    2
+  );
+  const commands = [
+    { label: "HTTP", id: "http", command: DSH_BRIDGE_HTTP_COMMAND },
+    { label: "MCP", id: "mcp", command: DSH_BRIDGE_MCP_COMMAND },
+  ];
+  const clients = [t("Cursor"), t("Claude Desktop"), t("通用")];
+  return `
+    <section class="wx-plugin-card wx-plugin-bridge">
+      <h3>${tHtml("Bridge（给别的软件用）")}</h3>
+      <div class="wx-bridge-command-list">
+        ${commands
+          .map(
+            (item) => `
+          <div class="wx-bridge-code-row">
+            <span class="wx-bridge-code-label">${item.label}</span>
+            <code id="dsh-bridge-command-${item.id}">${escapeHtml(item.command)}</code>
+            <button class="wx-plugin-mini-btn" data-dsh-bridge-copy="dsh-bridge-command-${item.id}" type="button">${tHtml("复制")}</button>
+          </div>`
+          )
+          .join("")}
+      </div>
+      <details class="wx-bridge-config">
+        <summary>${tHtml("MCP 客户端配置")}</summary>
+        <div class="wx-bridge-config-body">
+          ${clients
+            .map(
+              (client, index) => `
+            <div class="wx-bridge-config-block">
+              <div class="wx-bridge-config-head">
+                <span>${escapeHtml(client)}</span>
+                <button class="wx-plugin-mini-btn" data-dsh-bridge-copy="dsh-bridge-mcp-config-${index}" type="button">${tHtml("复制")}</button>
+              </div>
+              <pre class="wx-bridge-config-pre"><code id="dsh-bridge-mcp-config-${index}">${escapeHtml(mcpConfig)}</code></pre>
+            </div>`
+            )
+            .join("")}
+        </div>
+      </details>
+      ${inferredRepoPath ? "" : `<p class="wx-bridge-path-hint">${tHtml("把 /PATH/TO/... 换成你的仓库路径")}</p>`}
+      <div class="wx-bridge-check-row">
+        <button id="dsh-bridge-check-btn" class="wx-plugin-mini-btn" type="button">${tHtml("检查 Bridge")}</button>
+        <span id="dsh-bridge-status" class="wx-bridge-status" role="status" aria-live="polite"></span>
+      </div>
+    </section>
+  `;
+}
+
+function renderDesktopPluginsStage(): string {
+  ensureDshPluginsLoaded();
+  ensureDshWebStatusLoaded();
+  const runtime = dshPluginsStatus?.runtime;
+  const problems = runtime?.problems ?? [];
+  const profile = dshPluginProfile;
+  const selected = dshProfileSummary(profile);
+  const readOnly = profile === "desktop";
+  const writeDisabled = dshPluginBusy || readOnly;
+  return `
+    <main class="wx-stage wx-stage-plugins">
+      <header class="wx-stage-header" data-wx-drag="1">
+        <div class="wx-stage-title-wrap" data-wx-drag="1">
+          <span class="wx-stage-title">${tHtml("DSH 插件")}</span>
+          ${readOnly ? `<span class="wx-plugin-profile-warning">${tHtml("只读清单，不建议在此安装")}</span>` : ""}
+          <span class="wx-brand-tag">${escapeHtml(runtime?.version ?? "?")}</span>
+          <span class="wx-stage-route-pill">${escapeHtml(runtime?.dsh_home ?? "")}</span>
+        </div>
+        <div class="wx-stage-actions">
+          <div class="wx-mode-seg wx-plugin-profile-seg" role="group" aria-label="${tHtml("插件 profile 切换")}">
+            <button class="wx-mode-opt ${profile === "web" ? "active" : ""}" data-dsh-action="switch-profile" data-dsh-profile="web" type="button">web</button>
+            <button class="wx-mode-opt ${profile === "desktop" ? "active" : ""}" data-dsh-action="switch-profile" data-dsh-profile="desktop" type="button">desktop</button>
+          </div>
+          <button class="wx-hdr-btn" data-dsh-action="refresh" type="button">${ICON_REFRESH}<span>${tHtml("刷新")}</span></button>
+        </div>
+      </header>
+      <div class="wx-plugin-stage-body">
+        <section class="wx-plugin-card">
+          <h3>${tHtml("运行时 · {0}", profile)}</h3>
+          <div class="wx-plugin-kv"><span>profile</span><code>${profile}</code></div>
+          <div class="wx-plugin-kv"><span>${tHtml("目录")}</span><code>${escapeHtml(selected?.dir ?? "—")}</code></div>
+          <div class="wx-plugin-kv"><span>${tHtml("状态")}</span><code>${selected?.exists ? tHtml("已创建") : tHtml("未创建")}</code></div>
+          <div class="wx-plugin-kv"><span>dsh</span><code>${escapeHtml(runtime?.dsh_entry ?? "—")}</code></div>
+          <div class="wx-plugin-kv"><span>node</span><code>${escapeHtml(runtime?.node_bin ?? "—")}</code></div>
+          <div class="wx-plugin-kv"><span>pnpm</span><code>${escapeHtml(runtime?.pnpm_entry ?? "—")}</code></div>
+          ${
+            problems.length
+              ? `<div class="wx-plugin-problems">${problems.map((p) => `<div>${escapeHtml(p)}</div>`).join("")}</div>`
+              : ""
+          }
+        </section>
+        <section class="wx-plugin-card">
+          <h3>${tHtml("安装插件 · {0}", profile)}</h3>
+          <div class="wx-plugin-add-row">
+            <input id="dsh-plugin-add-input" class="wx-plugin-input" type="text" placeholder="${tHtml("npm 包名，例如 dsh-free-search")}" autocomplete="off" ${writeDisabled ? "disabled" : ""} />
+            <button class="btn primary" data-dsh-action="add-input" data-dsh-profile="${profile}" ${writeDisabled ? "disabled" : ""} type="button">${tHtml("安装到 {0}", profile)}</button>
+          </div>
+          <p class="wx-plugin-hint">${readOnly ? tHtml("desktop 是 Electron 主程序在用的 profile，乱动会导致它起不来；此处仅展示只读清单。") : tHtml("底层执行 dsh plugin --profile web add <包名>，pnpm 使用 Harness 内置版本；引擎不兼容的插件会被上游拒绝并给出 allow-version 提示。")}</p>
+        </section>
+        <section class="wx-plugin-card">
+          <h3>${tHtml("操作日志")}</h3>
+          ${renderDshPluginLogHtml()}
+        </section>
+        ${renderDshWebCard()}
+        ${renderDshBridgeCard()}
+      </div>
+    </main>
+  `;
+}
+
 function renderDesktopMiddleColumn(state: ManagerSnapshot, provider: ProviderInfo): string {
   let bodyHtml = "";
   if (desktopTab === "chats") {
@@ -3549,6 +4394,8 @@ function renderDesktopMiddleColumn(state: ManagerSnapshot, provider: ProviderInf
     bodyHtml = renderDesktopContactsTab(state, provider, desktopSearchQuery);
   } else if (desktopTab === "notes") {
     bodyHtml = renderDesktopNotesTab(state, desktopSearchQuery);
+  } else if (desktopTab === "plugins") {
+    bodyHtml = renderDesktopPluginsTab();
   } else {
     bodyHtml = renderDesktopPoolsTab(state, desktopSearchQuery);
   }
@@ -3559,7 +4406,9 @@ function renderDesktopMiddleColumn(state: ManagerSnapshot, provider: ProviderInf
         ? t("搜索平台、账号、代理...")
         : desktopTab === "notes"
           ? t("搜索笔记标题、正文或标签...")
-          : t("搜索代理池或节点...");
+          : desktopTab === "plugins"
+            ? t("过滤插件包名...")
+            : t("搜索代理池或节点...");
 
   return `
     <section class="middle-column wx-middle-col">
@@ -3818,6 +4667,9 @@ function renderDesktopStageArea(
   provider: ProviderInfo,
   isGroupsView: boolean
 ): string {
+  if (desktopTab === "plugins") {
+    return renderDesktopPluginsStage();
+  }
   const drawerOpen = canShowDesktopDrawer();
   const activeAcc = !isGroupsView ? findAccountRecord(state, state.activeAccount) : undefined;
   const activeExt = !isGroupsView ? findExternalAgent(state, state.activeAccount) : undefined;
@@ -5318,7 +6170,7 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
     return `
       <div class="${modalOverlayClass()}" role="dialog" aria-modal="true">
         <div class="modal-card community-modal-card">
-          <div class="modal-title">${escapeHtml(t(info?.title || "加入「叠号」AI交流群"))}</div>
+          <div class="modal-title">${escapeHtml(t(info?.title || "加入「user」AI交流群"))}</div>
           <div class="modal-desc">${escapeHtml(t(info?.subtitle || "问题反馈 · 许愿新 AI 平台适配 · 交流多账号玩法"))}</div>
           <div class="community-qr-stage">${qrBody}</div>
           <div class="community-tip-box">${escapeHtml(t(info?.groupTip || "可扫码加入 QQ 群（群号 1134249277）或微信群，也可直接加入 Telegram 群组。"))}</div>
@@ -5346,7 +6198,7 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
       <div class="${modalOverlayClass()}" role="dialog" aria-modal="true">
         <div class="modal-card sponsor-modal-card">
           <div class="modal-title">${tHtml("Token 赞助")}</div>
-          <div class="modal-desc">${tHtml("如果「叠号」帮你省下了时间，欢迎赞助一点 AI Token 续命 ☕")}</div>
+          <div class="modal-desc">${tHtml("如果「user」帮你省下了时间，欢迎赞助一点 AI Token 续命 ☕")}</div>
           <div class="sponsor-qr-grid">
             <div class="community-qr-item">
               <div class="community-qr-label">${tHtml("微信支付")}</div>
@@ -6730,6 +7582,69 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
             })
             .join("");
 
+    const cliProbeHtml = (() => {
+      if (eModal.cliProbeLoading) {
+        return `<div class="ext-cli-probe-status">${tHtml("正在探测本机 CLI…")}</div>`;
+      }
+      if (eModal.cliProbeError) {
+        return `<div class="ext-cli-probe-status">${tHtml("探测不可用（后端未实现或未装该 CLI）")}</div>`;
+      }
+      if (!eModal.cliProbes?.length) return "";
+      return `<div class="ext-cli-probe-results">${eModal.cliProbes
+        .map((probe, idx) => {
+          const details = `<span class="ext-cli-probe-name">${escapeHtml(probe.name)}</span><span class="ext-cli-probe-version">${escapeHtml(probe.version || t("版本未知"))}</span><code class="ext-cli-probe-path">${escapeHtml(probe.path || t("未找到路径"))}</code>`;
+          return probe.path
+            ? `<button class="ext-cli-probe-row" data-local-cli-probe-idx="${idx}" title="${tHtml("回填到 CLI 命令")}" type="button" ${saving ? "disabled" : ""}>${details}</button>`
+            : `<div class="ext-cli-probe-row is-unavailable" aria-disabled="true">${details}</div>`;
+        })
+        .join("")}</div>`;
+    })();
+
+    const cliCommandCheckHtml = (() => {
+      const command = eModal.commandDraft.trim();
+      if (
+        eModal.formKind !== "local_cli" ||
+        !command ||
+        !eModal.cliProbes ||
+        eModal.cliProbeLoading ||
+        eModal.cliProbeError
+      ) {
+        return "";
+      }
+      const match = eModal.cliProbes.find(
+        (probe) => probe.name === command || probe.path === command
+      );
+      if (match?.path) {
+        return `<div class="modal-cli-check-success" role="status">${tHtml("已找到 {0}（{1}）", escapeHtml(match.path), escapeHtml(match.version || t("版本未知")))}</div>`;
+      }
+      return `<div class="modal-cli-check-warning" role="status">${tHtml("未在本机 PATH 中找到「{0}」，保存后发消息可能失败", escapeHtml(command))}</div>`;
+    })();
+
+    const dshPluginsHtml = (() => {
+      if (eModal.dshPluginsLoading) {
+        return `<div class="ext-dsh-plugin-status">${tHtml("正在读取 DSH 插件…")}</div>`;
+      }
+      if (eModal.dshPluginsError) {
+        return `<div class="ext-dsh-plugin-status">${tHtml("读取失败")}</div>`;
+      }
+      if (eModal.dshPlugins == null) return "";
+      if (eModal.dshPlugins.length === 0) {
+        return `<div class="ext-dsh-plugin-status">${tHtml("未发现匹配的 DSH 插件")}</div>`;
+      }
+      return `<div class="ext-dsh-plugin-results">${eModal.dshPlugins
+        .map((plugin, idx) => {
+          const hasBin = plugin.bin_entries.length > 0;
+          const head = `<div class="ext-dsh-plugin-head"><span class="ext-dsh-plugin-name">${escapeHtml(plugin.name)}</span><span class="ext-dsh-plugin-version">${escapeHtml(plugin.version || "")}</span>${hasBin ? "" : `<span class="ext-dsh-plugin-hint">${tHtml("需在 DSH 内使用")}</span>`}</div>`;
+          const desc = plugin.description
+            ? `<div class="ext-dsh-plugin-desc">${escapeHtml(plugin.description)}</div>`
+            : "";
+          return hasBin
+            ? `<button class="ext-dsh-plugin-row" data-dsh-plugin-idx="${idx}" title="${tHtml("回填到 CLI 命令")}" type="button" ${saving ? "disabled" : ""}>${head}${desc}</button>`
+            : `<div class="ext-dsh-plugin-row is-unavailable" aria-disabled="true">${head}${desc}</div>`;
+        })
+        .join("")}</div>`;
+    })();
+
     const fieldsHtml =
       eModal.formKind === "openai_api"
         ? `
@@ -6738,7 +7653,14 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
           <input id="ext-agent-model-input" class="modal-input" maxlength="120" placeholder="${tHtml("模型名称（例如 gpt-4o / deepseek-chat / qwen2.5:14b）")}" value="${escapeHtml(eModal.modelDraft)}" ${saving ? "disabled" : ""} />
         `
         : `
-          <input id="ext-agent-cmd-input" class="modal-input" maxlength="260" placeholder="${tHtml("CLI 命令（例如 claude / codex / gemini）")}" value="${escapeHtml(eModal.commandDraft)}" ${saving ? "disabled" : ""} />
+          <div class="ext-cli-command-row">
+            <input id="ext-agent-cmd-input" class="modal-input" maxlength="260" placeholder="${tHtml("CLI 命令（例如 claude / codex / gemini）")}" value="${escapeHtml(eModal.commandDraft)}" ${saving ? "disabled" : ""} />
+            <button id="ext-agent-probe-btn" class="mini-btn ext-cli-probe-btn" type="button" ${saving || eModal.cliProbeLoading ? "disabled" : ""}>${eModal.cliProbeLoading ? t("探测中...") : t("探测本机")}</button>
+            <button id="ext-agent-dsh-import-btn" class="mini-btn ext-cli-probe-btn" type="button" ${saving || eModal.dshPluginsLoading ? "disabled" : ""}>${eModal.dshPluginsLoading ? t("读取中...") : t("从 DSH 导入")}</button>
+          </div>
+          ${cliCommandCheckHtml}
+          ${cliProbeHtml}
+          ${dshPluginsHtml}
           <input id="ext-agent-args-input" class="modal-input" maxlength="400" placeholder="${tHtml("命令参数，空格分隔（例如 -p 或 exec {prompt}；无 {prompt} 时走 stdin）")}" value="${escapeHtml(eModal.argsDraft)}" ${saving ? "disabled" : ""} />
           <input id="ext-agent-workdir-input" class="modal-input" maxlength="260" placeholder="${tHtml("工作目录（选填，例如 /Users/name/project）")}" value="${escapeHtml(eModal.workdirDraft)}" ${saving ? "disabled" : ""} />
         `;
@@ -6765,7 +7687,7 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
             ${fieldsHtml}
             <div class="skill-editor-actions">
               ${eModal.editingId ? `<button id="ext-agent-cancel-edit-btn" class="mini-btn" type="button" ${saving ? "disabled" : ""}>${tHtml("取消编辑")}</button>` : ""}
-              <button id="ext-agent-save-btn" class="mini-btn primary-text" type="button" ${saving ? "disabled" : ""}>${saving ? t("保存中...") : eModal.editingId ? t("更新成员") : t("+ 保存成员")}</button>
+              <button id="ext-agent-save-btn" class="mini-btn primary-text" type="button" ${saving || eModal.cliProbeLoading ? "disabled" : ""}>${saving ? t("保存中...") : eModal.editingId ? t("更新成员") : t("+ 保存成员")}</button>
             </div>
           </div>
           ${eModal.error ? `<div id="modal-error-box" class="update-error-box" role="alert">${escapeHtml(tBackend(eModal.error))}</div>` : ""}
@@ -8178,7 +9100,7 @@ function renderMobileMessagesTab(state: ManagerSnapshot): string {
 
   return `
     <div class="mobile-im-header wx-mob-header">
-      <div class="mobile-im-title">${tHtml("叠号")}</div>
+      <div class="mobile-im-title">${tHtml("user")}</div>
       <div class="mobile-im-header-actions">
         <button id="mobile-quick-menu-btn" class="ghost-icon-btn mobile-plus-btn" type="button" title="${tHtml("快捷菜单")}" aria-label="${tHtml("快捷菜单")}">${ICON_PLUS}</button>
       </div>
@@ -8423,7 +9345,7 @@ function renderMobileMeTab(state: ManagerSnapshot): string {
         <div class="me-profile-card">
           ${renderAppLogoSvg("me-profile-logo")}
           <div class="me-profile-meta">
-            <div class="me-profile-name">${tHtml("叠号")}</div>
+            <div class="me-profile-name">${tHtml("user")}</div>
             <div class="me-profile-sub">${tHtml("{0} 个账号 · {1} 个群聊 · {2} 个 API/CLI", state.accounts.length, state.groupChats.length, extCount)}</div>
           </div>
         </div>
@@ -9619,7 +10541,7 @@ function renderRightStage(state: ManagerSnapshot, provider: ProviderInfo): strin
                 <div class="stage-logo-tile">${renderProviderLogo(provider)}</div>
               </div>
               <div class="placeholder-title">${tHtml("正在等待系统浏览器完成 Google 授权…")}</div>
-              <div class="placeholder-desc">${tHtml("请在默认浏览器中选择 Google 账号并确认返回「叠号」，授权完成后将自动接入原生协议单聊。")}</div>
+              <div class="placeholder-desc">${tHtml("请在默认浏览器中选择 Google 账号并确认返回「user」，授权完成后将自动接入原生协议单聊。")}</div>
               <div class="progress-track"><div class="progress-bar"></div></div>
               ${cueStageError ? `<div class="update-error-box" role="alert">${escapeHtml(tBackend(cueStageError))}</div>` : ""}
               <div class="cue-stage-actions">
@@ -9663,7 +10585,7 @@ function renderRightStage(state: ManagerSnapshot, provider: ProviderInfo): strin
               <div class="stage-logo-tile">${renderProviderLogo(provider)}</div>
             </div>
             <div class="placeholder-title">${tHtml("正在等待系统浏览器完成授权…")}</div>
-            <div class="placeholder-desc">${tHtml("请在默认浏览器中选择登录账号，授权完成后将自动同步会话并返回「叠号」。")}</div>
+            <div class="placeholder-desc">${tHtml("请在默认浏览器中选择登录账号，授权完成后将自动同步会话并返回「user」。")}</div>
             <div class="progress-track"><div class="progress-bar"></div></div>
             ${harkStageError ? `<div class="update-error-box" role="alert">${escapeHtml(tBackend(harkStageError))}</div>` : ""}
             <div class="cue-stage-actions">
@@ -9800,7 +10722,61 @@ async function openExternalAgentsModal(editAgent?: ExternalAgentRecord): Promise
     commandDraft: editAgent?.command ?? "",
     argsDraft: editAgent ? editAgent.args.join(" ") : "",
     workdirDraft: editAgent?.workdir ?? "",
+    cliProbes: null,
+    cliProbeLoading: false,
+    cliProbeError: false,
+    dshPlugins: null,
+    dshPluginsLoading: false,
+    dshPluginsError: false,
   });
+}
+
+async function loadDshConnectPluginsForModal(
+  currentModal: Extract<ModalMode, { kind: "external-agents" }>
+): Promise<void> {
+  if (currentModal.dshPluginsLoading) return;
+  currentModal.dshPluginsLoading = true;
+  currentModal.dshPluginsError = false;
+  currentModal.dshPlugins = null;
+  if (modal === currentModal) render();
+  try {
+    const plugins = await invoke<DshConnectPlugin[]>("list_dsh_connect_plugins");
+    if (modal === currentModal) currentModal.dshPlugins = plugins;
+  } catch {
+    if (modal === currentModal) {
+      currentModal.dshPlugins = [];
+      currentModal.dshPluginsError = true;
+    }
+  } finally {
+    if (modal === currentModal) {
+      currentModal.dshPluginsLoading = false;
+      render();
+    }
+  }
+}
+
+async function probeLocalCliAgentsForModal(
+  currentModal: Extract<ModalMode, { kind: "external-agents" }>
+): Promise<void> {
+  if (currentModal.cliProbeLoading) return;
+  currentModal.cliProbeLoading = true;
+  currentModal.cliProbeError = false;
+  currentModal.cliProbes = null;
+  if (modal === currentModal) render();
+  try {
+    const probes = await invoke<LocalCliProbe[]>("probe_local_cli_agents");
+    if (modal === currentModal) currentModal.cliProbes = probes;
+  } catch {
+    if (modal === currentModal) {
+      currentModal.cliProbes = [];
+      currentModal.cliProbeError = true;
+    }
+  } finally {
+    if (modal === currentModal) {
+      currentModal.cliProbeLoading = false;
+      render();
+    }
+  }
 }
 
 function isAsciiWordChar(ch: string | undefined): boolean {
@@ -11109,6 +12085,8 @@ function render(): void {
         ${renderDesktopLeftRail(snapshot)}
         ${renderDesktopMiddleColumn(snapshot, provider)}
         ${renderDesktopStageArea(snapshot, provider, isGroupsView)}
+        ${renderDesktopWindowBrand()}
+        ${renderDesktopStatusbar(snapshot)}
         ${renderDesktopNoticeToast(snapshot)}
         ${renderDownloadToast()}
         ${renderModal(snapshot, provider)}
@@ -11116,6 +12094,8 @@ function render(): void {
     `;
     applyDesktopSidebarDom(false);
     syncDesktopLeftPaneWidthToBackend(false);
+    bindStatusbarProxies();
+    syncDesktopStageVisibility();
   }
 
   bindEvents(snapshot, provider);
@@ -11399,6 +12379,9 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
       if (!next || desktopTab === next) return;
       desktopTab = next;
       desktopQuickMenuOpen = false;
+      syncDesktopStageVisibility();
+      if (next === "plugins" && !dshPluginsLoaded) void refreshDshPlugins();
+      if (next === "plugins") ensureDshWebStatusLoaded();
       rerenderPreservingScroll();
     });
   });
@@ -17024,6 +18007,47 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
     });
   });
 
+  document.querySelector("#ext-agent-probe-btn")?.addEventListener("click", async () => {
+    if (modal.kind !== "external-agents" || modal.saving || modal.cliProbeLoading) return;
+    await probeLocalCliAgentsForModal(modal);
+  });
+
+  document.querySelector("#ext-agent-dsh-import-btn")?.addEventListener("click", async () => {
+    if (modal.kind !== "external-agents" || modal.saving || modal.dshPluginsLoading) return;
+    await loadDshConnectPluginsForModal(modal);
+  });
+
+  document.querySelectorAll<HTMLButtonElement>("[data-dsh-plugin-idx]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      if (modal.kind !== "external-agents" || modal.saving) return;
+      const idx = Number(btn.dataset.dshPluginIdx ?? "-1");
+      const plugin = modal.dshPlugins?.[idx];
+      const binName = plugin?.bin_entries?.[0];
+      if (!binName) return;
+      modal.commandDraft = binName;
+      const input = document.querySelector<HTMLInputElement>("#ext-agent-cmd-input");
+      if (input) {
+        input.value = modal.commandDraft;
+        input.focus();
+      }
+    });
+  });
+
+  document.querySelectorAll<HTMLButtonElement>("[data-local-cli-probe-idx]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      if (modal.kind !== "external-agents" || modal.saving) return;
+      const idx = Number(btn.dataset.localCliProbeIdx ?? "-1");
+      const probe = modal.cliProbes?.[idx];
+      if (!probe?.path) return;
+      modal.commandDraft = probe.path || probe.name;
+      const input = document.querySelector<HTMLInputElement>("#ext-agent-cmd-input");
+      if (input) {
+        input.value = modal.commandDraft;
+        input.focus();
+      }
+    });
+  });
+
   document.querySelectorAll<HTMLButtonElement>("[data-ext-preset-idx]").forEach((btn) => {
     btn.addEventListener("click", () => {
       if (modal.kind !== "external-agents" || modal.saving) return;
@@ -17149,12 +18173,23 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
     });
 
   document.querySelector("#ext-agent-save-btn")?.addEventListener("click", async () => {
-    if (modal.kind !== "external-agents" || modal.saving) return;
+    if (modal.kind !== "external-agents" || modal.saving || modal.cliProbeLoading) return;
     const currentModal = modal;
     currentModal.saving = true;
     currentModal.error = undefined;
     render();
     try {
+      if (currentModal.formKind === "local_cli") {
+        const command = currentModal.commandDraft.trim();
+        if (!command) {
+          currentModal.error = t("CLI 命令不能为空");
+          return;
+        }
+        if (currentModal.cliProbes == null) {
+          await probeLocalCliAgentsForModal(currentModal);
+          if (modal !== currentModal) return;
+        }
+      }
       const args = currentModal.argsDraft.trim()
         ? currentModal.argsDraft.trim().split(/\s+/)
         : [];
@@ -18186,6 +19221,7 @@ function groupModalVisualSignature(s: ManagerSnapshot): string {
 }
 
 async function bootstrap(): Promise<void> {
+  startBackgroundRest();
   await listen<ManagerSnapshot>("manager-state-changed", (event) => {
     const prevSnapshot = snapshot;
     const nextSnapshot = event.payload;
@@ -18770,7 +19806,7 @@ function renderImChannelsSettingsCard(
           })
           .join("")}
       </div>`
-    : `<div class="modal-hint">${tHtml("暂未配置外部消息通道。接入后可在微信或 QQ 里直接给叠号群聊或单聊账号发指令并接收回复。")}</div>`;
+    : `<div class="modal-hint">${tHtml("暂未配置外部消息通道。接入后可在微信或 QQ 里直接给user群聊或单聊账号发指令并接收回复。")}</div>`;
 
   const ed = m.imEditing;
   const editorHtml = ed

@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<title>叠号 · 界面重构对比</title>
+<style>
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; padding: 28px; background: #0f1115;
+    font-family: -apple-system, "SF Pro Text", "PingFang SC", system-ui, sans-serif;
+    color: #e9edf2;
+  }
+  h1 { margin: 0 0 4px; font-size: 20px; font-weight: 650; letter-spacing: .2px; }
+  .sub { margin: 0 0 22px; font-size: 12.5px; color: #8b95a5; }
+  .grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 22px; }
+  .card { background: #171a21; border: 1px solid #262b36; border-radius: 14px; overflow: hidden; }
+  .card-head {
+    display: flex; align-items: center; gap: 8px;
+    padding: 11px 14px; border-bottom: 1px solid #262b36; font-size: 12.5px;
+  }
+  .tag { font-size: 10.5px; padding: 2px 8px; border-radius: 999px; font-weight: 600; }
+  .tag.old { background: #2a2f3a; color: #9aa4b4; }
+  .tag.new { background: rgba(7,193,96,.15); color: #2ee08a; }
+  .tag.dark { background: rgba(59,111,242,.18); color: #7ea2ff; }
+  .card-head b { font-weight: 600; }
+  .card-head span.note { margin-left: auto; color: #6f7a8b; font-size: 11px; }
+  .card img { display: block; width: 100%; height: auto; }
+</style>
+</head>
+<body>
+  <h1>叠号 · 界面重构设计稿</h1>
+  <p class="sub">左：现状（原 UI）&nbsp;·&nbsp;中：重构后（浅色）&nbsp;·&nbsp;右：重构后（深色）&nbsp;&nbsp;—&nbsp;&nbsp;仅样式层调整，结构与交互不变</p>
+  <div class="grid">
+    <div class="card">
+      <div class="card-head"><span class="tag old">BEFORE</span><b>现状</b><span class="note">原 UI</span></div>
+      <img src="preview-old-light.png" alt="改造前" />
+    </div>
+    <div class="card">
+      <div class="card-head"><span class="tag new">AFTER</span><b>重构后</b><span class="note">浅色</span></div>
+      <img src="preview-new-light.png" alt="重构后 浅色" />
+    </div>
+    <div class="card">
+      <div class="card-head"><span class="tag dark">AFTER</span><b>重构后</b><span class="note">深色</span></div>
+      <img src="preview-new-dark.png" alt="重构后 深色" />
+    </div>
+  </div>
+</body>
+</html>

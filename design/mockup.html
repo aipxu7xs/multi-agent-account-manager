@@ -1,0 +1,456 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>叠号 · Antumi 结构复刻 v4</title>
+<style>
+/* ==== Antumi tokens (styles.css :root, 实测值) ==== */
+:root {
+  --bg: #f8f8f8; --surface: #ffffff; --border: #eeeeee;
+  --fill: rgba(11,20,26,.03); --fill-2: rgba(11,20,26,.06);
+  --text: #080808; --text-muted: #666666; --text-faint: #aaaaaa;
+  --accent: #c2542d; --accent-text: #ffffff; --accent-bg: rgba(194,84,45,.09);
+  --focus: rgba(194,84,45,.33);
+  --ok: #3b8a4f; --warn: #b98a2f; --bad: #dc4a4a;
+  --radius-xs: 4px; --radius-sm: 6px; --radius: 8px; --radius-lg: 12px;
+  --titlebar-height: 52px; --statusbar-height: 30px;
+  --nav-width: 72px; --sidebar-width: 264px;
+  color-scheme: light;
+}
+html[data-theme='dark'] {
+  --bg: #000000; --surface: #0d0d0d; --border: #1a1a1a;
+  --fill: rgba(255,255,255,.06); --fill-2: rgba(255,255,255,.10);
+  --text: #ffffff; --text-muted: #aaaaaa; --text-faint: #666666;
+  --accent: #e0754c; --accent-text: #1a0f0a; --accent-bg: rgba(224,117,76,.14);
+  --focus: rgba(224,117,76,.33);
+  color-scheme: dark;
+}
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { height: 100%; }
+body {
+  font: 13px/1.55 -apple-system, "SF Pro Text", "PingFang SC", sans-serif;
+  background: var(--bg); color: var(--text);
+  overflow: hidden; -webkit-font-smoothing: antialiased;
+}
+
+/* ==== App 骨架：Antumi App.tsx .app > main.workspace ==== */
+.app { height: 100vh; display: flex; flex-direction: column; }
+.workspace {
+  flex: 1; display: grid;
+  grid-template-columns: calc(var(--nav-width) + var(--sidebar-width)) minmax(0, 1fr);
+  min-height: 0;
+}
+
+/* ==== Sidebar：nav 图标列 + conversations 列表面板 ==== */
+.sidebar {
+  display: grid; grid-template-columns: var(--nav-width) minmax(0, 1fr);
+  background: var(--bg); border-right: 1px solid var(--border);
+  min-height: 0;
+}
+.sidebar-navigation {
+  display: flex; flex-direction: column; align-items: center;
+  padding: 10px 0; gap: 2px;
+  border-right: 1px solid var(--border);
+}
+.sidebar-navigation-items { display: flex; flex-direction: column; gap: 2px; }
+.sidebar-navigation-separator {
+  width: 24px; height: 1px; background: var(--border); margin: 8px 0;
+}
+.nav-entry {
+  width: 44px; height: 44px; border: 0; border-radius: var(--radius);
+  background: none; color: var(--text-muted); cursor: pointer;
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px;
+  font-size: 10px;
+}
+.nav-entry svg { width: 18px; height: 18px; }
+.nav-entry:hover { background: var(--fill); color: var(--text); }
+.nav-entry[aria-current='true'] { background: var(--accent-bg); color: var(--accent); }
+.nav-entry .nav-dot {
+  position: relative; margin-top: -14px; margin-left: 14px;
+  width: 6px; height: 6px; border-radius: 50%; background: var(--accent);
+}
+.sidebar-navigation-footer { margin-top: auto; }
+
+/* conversations 面板 */
+.sidebar-conversations {
+  display: flex; flex-direction: column; min-height: 0; position: relative;
+}
+.sidebar-title {
+  height: var(--titlebar-height); flex: none;
+  display: flex; align-items: center; gap: 8px; padding: 0 14px;
+  font-size: 13px; font-weight: 600; color: var(--text);
+}
+.sidebar-count {
+  font-size: 11px; font-weight: 400; color: var(--text-muted);
+  background: var(--fill-2); border-radius: 99px; padding: 1px 8px;
+}
+.conversation-list { flex: 1; overflow: auto; padding: 4px 8px 12px; }
+.conversation-item {
+  display: flex; align-items: center; gap: 10px;
+  padding: 8px 10px; margin: 1px 0; border-radius: var(--radius);
+  color: var(--text); cursor: pointer;
+}
+.conversation-item:hover { background: var(--fill); }
+.conversation-item[data-active] { background: var(--fill-2); }
+.conversation-item .avatar {
+  width: 26px; height: 26px; border-radius: 50%; flex: none;
+  display: flex; align-items: center; justify-content: center;
+  font-size: 12px; font-weight: 600; color: var(--surface);
+  background: var(--proj, var(--text-muted));
+}
+.conversation-item .body { flex: 1; min-width: 0; }
+.conversation-item .row1 {
+  display: flex; justify-content: space-between; gap: 8px; align-items: baseline;
+}
+.conversation-item .name {
+  font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.conversation-item .age { font-size: 11px; color: var(--text-faint); flex: none; }
+.conversation-item .row2 {
+  display: flex; align-items: center; gap: 6px;
+  font-size: 12px; color: var(--text-muted);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.status-pill {
+  flex: none; font-size: 11px; line-height: 1; padding: 3px 7px; border-radius: 99px;
+  background: var(--fill-2); color: var(--text-muted);
+}
+.status-pill[data-s='run'] { background: rgba(59,138,79,.12); color: var(--ok); }
+.status-pill[data-s='limit'] { background: rgba(185,138,47,.14); color: var(--warn); }
+.status-pill[data-s='err'] { background: rgba(220,74,74,.12); color: var(--bad); }
+.conversation-live { flex: none; }
+.conversation-live::before { content: ''; display: inline-block; width: 6px; height: 6px;
+  border-radius: 50%; background: var(--text-faint); margin-right: 5px; vertical-align: 1px; }
+.conversation-live[data-state='run']::before { background: var(--ok); }
+.conversation-live[data-state='limit']::before { background: var(--warn); }
+.conversation-live[data-state='err']::before { background: var(--bad); }
+.sidebar-resizer {
+  position: absolute; top: 0; right: -2px; width: 4px; height: 100%; cursor: col-resize;
+}
+.sidebar-resizer::after { content: ''; display: block; margin: 0 auto; width: 1px; height: 100%;
+  background: var(--border); }
+
+/* ==== 主视图：ConversationView ==== */
+.main-view { display: flex; flex-direction: column; min-height: 0; background: var(--surface); }
+.conversation-header {
+  height: var(--titlebar-height); flex: none;
+  display: flex; align-items: center; gap: 12px; padding: 0 128px 0 18px;
+  border-bottom: 1px solid var(--border);
+}
+.conversation-header .title { font-weight: 600; }
+.conversation-header .sub { font-size: 12px; color: var(--text-muted); }
+.route-chip {
+  margin-left: auto; font-size: 12px; color: var(--text-muted);
+  background: var(--fill); border-radius: 99px; padding: 4px 12px;
+  display: flex; align-items: center; gap: 6px;
+}
+.route-chip b { color: var(--text); font-weight: 500; }
+
+/* 聊天流：Antumi 无气泡 agent 回复 + --fill 用户气泡 */
+.chat {
+  flex: 1; overflow: auto; padding: 22px 0 12px;
+  display: flex; flex-direction: column; gap: 18px;
+}
+.day-sep { text-align: center; font-size: 11px; color: var(--text-faint); }
+.turn { display: flex; flex-direction: column; gap: 18px; max-width: 720px; margin: 0 auto; width: 100%; padding: 0 28px; }
+.agent-msg { display: flex; gap: 12px; }
+.agent-msg .avatar {
+  width: 26px; height: 26px; border-radius: 50%; flex: none; margin-top: 1px;
+  display: flex; align-items: center; justify-content: center;
+  font-size: 12px; font-weight: 600; color: var(--surface); background: var(--proj, var(--text-muted));
+}
+.agent-msg .content { min-width: 0; flex: 1; }
+.agent-msg .meta { font-size: 11px; color: var(--text-faint); margin-bottom: 3px; }
+.agent-msg p { margin: 0 0 8px; }
+.agent-msg p:last-child { margin-bottom: 0; }
+.agent-msg code {
+  font: 11px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace;
+  background: var(--fill); padding: 1px 5px; border-radius: var(--radius-xs);
+}
+.agent-msg .actions { display: flex; gap: 4px; margin-top: 8px; }
+.agent-msg .actions button {
+  border: 0; background: none; color: var(--text-faint); cursor: pointer;
+  font-size: 11px; padding: 3px 6px; border-radius: var(--radius-xs);
+}
+.agent-msg .actions button:hover { background: var(--fill); color: var(--text); }
+.user-msg { display: flex; flex-direction: column; align-items: flex-end; gap: 4px; }
+.user-msg .bubble {
+  max-width: 82%; background: var(--fill-2);
+  border-radius: var(--radius-lg); padding: 9px 14px;
+}
+.user-msg .meta { font-size: 11px; color: var(--text-faint); }
+
+/* composer */
+.composer-wrap { flex: none; padding: 0 28px 16px; max-width: 720px; margin: 0 auto; width: 100%; }
+.composer {
+  border: 1px solid var(--border); border-radius: var(--radius-lg);
+  background: var(--surface); box-shadow: 0 1px 2px rgba(11,20,26,.06);
+  padding: 10px 12px;
+}
+.composer:focus-within { border-color: var(--focus); }
+.composer textarea {
+  width: 100%; border: 0; outline: 0; resize: none; background: none; color: var(--text);
+  font: inherit; height: 42px;
+}
+.composer textarea::placeholder { color: var(--text-faint); }
+.composer-bar { display: flex; align-items: center; gap: 4px; }
+.composer-bar button {
+  border: 0; background: none; color: var(--text-muted); cursor: pointer;
+  border-radius: var(--radius-sm); padding: 5px 7px; display: flex; align-items: center; gap: 5px;
+  font-size: 12px;
+}
+.composer-bar button svg { width: 14px; height: 14px; }
+.composer-bar button:hover { background: var(--fill); color: var(--text); }
+.composer-bar .send {
+  margin-left: auto; background: var(--accent); color: var(--accent-text);
+  padding: 6px 14px; border-radius: var(--radius-sm); font-weight: 500;
+}
+.composer-bar .send:hover { background: var(--accent); opacity: .92; }
+
+/* ==== StatusBar 底条 ==== */
+.statusbar {
+  flex: none; height: var(--statusbar-height);
+  display: flex; align-items: center; gap: 4px; padding: 0 10px;
+  border-top: 1px solid var(--border); background: var(--bg);
+  font-size: 11px; color: var(--text-muted);
+}
+.statusbar .sb-chip {
+  display: flex; align-items: center; gap: 5px;
+  padding: 2px 8px; border-radius: var(--radius-sm); cursor: default;
+}
+.statusbar .sb-chip:hover { background: var(--fill); }
+.statusbar .sb-chip b { color: var(--text); font-weight: 500; }
+.statusbar .sb-gap { flex: 1; }
+.statusbar .sb-btn {
+  border: 0; background: none; color: var(--text-muted); cursor: pointer;
+  width: 24px; height: 22px; border-radius: var(--radius-sm);
+  display: flex; align-items: center; justify-content: center;
+}
+.statusbar .sb-btn:hover { background: var(--fill); color: var(--text); }
+.statusbar .sb-btn svg { width: 14px; height: 14px; }
+.statusbar .sb-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--ok); }
+
+/* ==== WindowBrand 右上角标 ==== */
+.window-brand {
+  position: fixed; top: 0; right: 0; height: var(--titlebar-height);
+  display: flex; align-items: center; gap: 10px; padding: 0 14px;
+  -webkit-app-region: drag;
+}
+.window-brand-name { font-size: 12px; font-weight: 600; color: var(--text-faint); letter-spacing: .5px; }
+.window-brand-toggle {
+  -webkit-app-region: no-drag; border: 0; background: none; color: var(--text-muted);
+  width: 26px; height: 26px; border-radius: var(--radius-sm); cursor: pointer;
+  display: flex; align-items: center; justify-content: center;
+}
+.window-brand-toggle:hover { background: var(--fill); color: var(--text); }
+.window-brand-toggle svg { width: 15px; height: 15px; }
+
+::-webkit-scrollbar { width: 8px; }
+::-webkit-scrollbar-thumb { background: var(--fill-2); border-radius: 99px; }
+</style>
+</head>
+<body>
+<div class="app">
+  <main class="workspace">
+    <aside class="sidebar">
+      <!-- 收起后的图标导航列（COLLAPSED_NAVIGATION_WIDTH=72） -->
+      <nav class="sidebar-navigation" aria-label="主菜单">
+        <div class="sidebar-navigation-items">
+          <button class="nav-entry" title="概览">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M4 11.5 12 4l8 7.5M6 10v9h12v-9"/></svg>
+          </button>
+          <button class="nav-entry" title="收件箱" style="position:relative">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M4 13h4l2 3h4l2-3h4"/><path d="M5 5h14l2 8v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1v-5z"/></svg>
+            <span class="nav-dot"></span>
+          </button>
+          <button class="nav-entry" title="例行打卡">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="12" cy="12" r="8"/><path d="M12 8v4l3 2"/></svg>
+          </button>
+          <button class="nav-entry" title="群组">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="9" cy="9" r="3"/><path d="M3.5 19c.6-3 2.8-4.5 5.5-4.5S13.9 16 14.5 19"/><circle cx="16.5" cy="10" r="2.3"/><path d="M16 14.6c2.3.2 3.9 1.6 4.4 4.4"/></svg>
+          </button>
+          <button class="nav-entry" title="账号">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="12" cy="8" r="3.5"/><path d="M5 20c.8-3.6 3.5-5.5 7-5.5s6.2 1.9 7 5.5"/></svg>
+          </button>
+          <div class="sidebar-navigation-separator" role="separator"></div>
+          <button class="nav-entry" aria-current="true" title="对话">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M4 5h16v10H9l-5 4z"/></svg>
+          </button>
+        </div>
+        <div class="sidebar-navigation-footer">
+          <button class="nav-entry" title="列表">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M4 6h16M4 12h16M4 18h10"/></svg>
+          </button>
+        </div>
+      </nav>
+
+      <!-- 对话列表面板 -->
+      <div class="sidebar-conversations" id="sidebar-conversation-panel">
+        <header class="sidebar-title">对话 <span class="sidebar-count">9</span></header>
+        <div class="conversation-list">
+          <div class="conversation-item" data-active>
+            <span class="avatar" style="--proj:#3b82f6">M</span>
+            <span class="body">
+              <span class="row1"><span class="name">Muse · 主力</span><span class="age">刚刚</span></span>
+              <span class="row2"><span class="conversation-live" data-state="run"></span>打卡完成 · 配额已轮换</span>
+            </span>
+          </div>
+          <div class="conversation-item">
+            <span class="avatar" style="--proj:#3b8a4f">H</span>
+            <span class="body">
+              <span class="row1"><span class="name">Hark · 备用</span><span class="age">5 分钟前</span></span>
+              <span class="row2"><span class="conversation-live" data-state="run"></span>待命 · 心跳正常</span>
+            </span>
+          </div>
+          <div class="conversation-item">
+            <span class="avatar" style="--proj:#c2542d">C</span>
+            <span class="body">
+              <span class="row1"><span class="name">Cue · 轮换池</span><span class="age">2 小时前</span></span>
+              <span class="row2"><span class="conversation-live" data-state="limit"></span>限流 · 14:00 恢复</span>
+            </span>
+          </div>
+          <div class="conversation-item">
+            <span class="avatar" style="--proj:#8b5cf6">豆</span>
+            <span class="body">
+              <span class="row1"><span class="name">小豆 · 问答</span><span class="age">昨天</span></span>
+              <span class="row2"><span class="conversation-live"></span>群消息 · 已折叠 3 条</span>
+            </span>
+          </div>
+          <div class="conversation-item">
+            <span class="avatar" style="--proj:#dc4a4a">D</span>
+            <span class="body">
+              <span class="row1"><span class="name">Dot · 巡逻</span><span class="age">昨天</span></span>
+              <span class="row2"><span class="conversation-live"></span>空闲 · 例程 08:00</span>
+            </span>
+          </div>
+          <div class="conversation-item">
+            <span class="avatar" style="--proj:#71717a">群</span>
+            <span class="body">
+              <span class="row1"><span class="name">产品讨论群</span><span class="age">22:41</span></span>
+              <span class="row2"><span class="conversation-live"></span>小豆代答 · 待审 1 条</span>
+            </span>
+          </div>
+          <div class="conversation-item">
+            <span class="avatar" style="--proj:#71717a">群</span>
+            <span class="body">
+              <span class="row1"><span class="name">售后值守群</span><span class="age">20:03</span></span>
+              <span class="row2"><span class="conversation-live"></span>小豆代答 · 已归档</span>
+            </span>
+          </div>
+        </div>
+        <div class="sidebar-resizer" title="拖拽调整宽度，双击复位"></div>
+      </div>
+    </aside>
+
+    <!-- 主视图：对话 -->
+    <section class="main-view">
+      <header class="conversation-header">
+        <span class="avatar" style="--proj:#3b82f6; width:26px;height:26px;border-radius:50%;display:flex;align-items:center;justify-content:center;font-size:12px;font-weight:600;color:var(--surface)">M</span>
+        <div>
+          <div class="title">Muse · 主力</div>
+          <div class="sub"><span class="conversation-live" data-state="run"></span>运行中 · 上次打卡 08:00</div>
+        </div>
+        <span class="route-chip">线路 <b>自动轮换</b> · 配额 <b>12/20</b></span>
+      </header>
+
+      <div class="chat">
+        <div class="day-sep">今天 08:00</div>
+
+        <div class="turn">
+          <div class="agent-msg">
+            <span class="avatar" style="--proj:#3b82f6">M</span>
+            <span class="content">
+              <span class="meta">Muse · 打卡例程</span>
+              <p>早安，例行打卡完成：Muse 主号在线，Hark 备用已同步 cookie，Cue 触发限流已自动切出轮换池，14:00 配额恢复后回填。</p>
+              <p>当前配额 <code>12/20</code>，线路延迟 240ms，无需人工介入。</p>
+              <span class="actions">
+                <button>复制</button><button>重试</button><button>置顶</button>
+              </span>
+            </span>
+          </div>
+
+          <div class="user-msg">
+            <span class="bubble">下午帮我在产品讨论群里用小豆回复一下版本问题，记得先查 FAQ。</span>
+            <span class="meta">09:12</span>
+          </div>
+
+          <div class="agent-msg">
+            <span class="avatar" style="--proj:#3b82f6">M</span>
+            <span class="content">
+              <span class="meta">Muse · 已派发小豆</span>
+              <p>已安排：14:30 小豆在「产品讨论群」回复版本问题，先检索 FAQ 命中 3 条候选，答前会先发给你审核。</p>
+              <p>如果 14:30 前你把审核关了，我会按默认话术直接代答，并把原文抄送进这个对话。</p>
+              <span class="actions">
+                <button>复制</button><button>重试</button><button>置顶</button>
+              </span>
+            </span>
+          </div>
+
+          <div class="user-msg">
+            <span class="bubble">好。另外把 Cue 恢复后优先级调到最高，这两天消耗大。</span>
+            <span class="meta">09:14</span>
+          </div>
+
+          <div class="agent-msg">
+            <span class="avatar" style="--proj:#3b82f6">M</span>
+            <span class="content">
+              <span class="meta">Muse · 配置已更新</span>
+              <p>已生效：Cue 在轮换池中的优先级提到 <code>P0</code>，14:00 恢复后立即接管 Hark 的一部分流量。今晚的日报会把三个号的实际消耗列出来给你对账。</p>
+              <span class="actions">
+                <button>复制</button><button>重试</button><button>置顶</button>
+              </span>
+            </span>
+          </div>
+        </div>
+      </div>
+
+      <div class="composer-wrap">
+        <div class="composer">
+          <textarea placeholder="给 Muse 发消息…  (⌘K 打开命令面板)"></textarea>
+          <div class="composer-bar">
+            <button title="附件">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M8 12.5a4 4 0 0 1 4-4h.5a3.5 3.5 0 0 1 0 7H11a3 3 0 0 1 0-6h1"/></svg>
+            </button>
+            <button title="账号">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="12" cy="8" r="3.5"/><path d="M5 20c.8-3.6 3.5-5.5 7-5.5s6.2 1.9 7 5.5"/></svg>
+              Muse
+            </button>
+            <button title="模式">工作流</button>
+            <button class="send">发送 ⏎</button>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <!-- StatusBar -->
+  <footer class="statusbar">
+    <span class="sb-chip"><span class="sb-dot"></span>核心已连接</span>
+    <span class="sb-chip">配额 <b>12/20</b></span>
+    <span class="sb-chip">下次轮换 <b>14:00</b></span>
+    <span class="sb-chip">例行打卡 <b>每天 08:00</b> · 明天 5 项</span>
+    <span class="sb-gap"></span>
+    <button class="sb-btn" title="终端"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="m5 8 4 4-4 4M12 17h7"/></svg></button>
+    <button class="sb-btn" title="文件"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M4 6h6l2 2h8v10H4z"/></svg></button>
+    <button class="sb-btn" title="代理"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="12" cy="12" r="8"/><path d="M12 4v16M4 12h16" opacity=".4"/></svg></button>
+    <button class="sb-btn" title="设置"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="3"/><path d="M12 3v3M12 18v3M3 12h3M18 12h3M5.6 5.6l2.1 2.1M16.3 16.3l2.1 2.1M18.4 5.6l-2.1 2.1M7.7 16.3l-2.1 2.1"/></svg></button>
+  </footer>
+</div>
+
+<!-- WindowBrand 右上角标 -->
+<div class="window-brand">
+  <span class="window-brand-name">叠号</span>
+  <button class="window-brand-toggle" title="设置">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="3"/><path d="M12 3v3M12 18v3M3 12h3M18 12h3M5.6 5.6l2.1 2.1M16.3 16.3l2.1 2.1M18.4 5.6l-2.1 2.1M7.7 16.3l-2.1 2.1"/></svg>
+  </button>
+</div>
+
+<script>
+  // ?theme=dark 切换
+  if (new URLSearchParams(location.search).get('theme') === 'dark') {
+    document.documentElement.dataset.theme = 'dark';
+  }
+</script>
+</body>
+</html>
