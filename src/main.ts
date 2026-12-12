@@ -12672,6 +12672,21 @@ function renderGroupRightStage(state: ManagerSnapshot): string {
   `;
 }
 
+/// 同一帧内的多次快照只触发一次整页渲染。
+let snapshotRenderScheduled = false;
+
+function scheduleSnapshotRender(): void {
+  if (snapshotRenderScheduled) return;
+  snapshotRenderScheduled = true;
+  requestAnimationFrame(() => {
+    snapshotRenderScheduled = false;
+    if (!snapshot) return;
+    saveScrollPosition();
+    render();
+    restoreScrollPosition();
+  });
+}
+
 function render(): void {
   const root = document.querySelector<HTMLElement>("#app");
   if (!root || !snapshot) return;
@@ -20026,15 +20041,15 @@ async function bootstrap(): Promise<void> {
       return;
     }
     const prevActive = prevSnapshot?.activeAccount ?? null;
-    saveScrollPosition();
     snapshot = nextSnapshot;
     syncAndroidDocumentZoom(clampUiZoomPercent(snapshot.settings.uiZoomPercent));
     syncViewModeFromSnapshot(snapshot);
     if (snapshot.activeAccount || !snapshot.switchingAccount) {
       optimisticSwitching = null;
     }
-    render();
-    restoreScrollPosition();
+    // 合并同一帧内的多次快照：流式回复时后端会连续推送，逐条整页重建 DOM
+    // 会让界面「跟手但不流畅」。一帧只渲染一次。
+    scheduleSnapshotRender();
     const nextActive = snapshot.activeAccount ?? null;
     if (
       !isMobilePlatform(snapshot.platform) &&
