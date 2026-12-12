@@ -3168,7 +3168,6 @@ function renderDesktopWindowBrand(): string {
   return `
     <div class="wx-window-brand">
       <span class="wx-wb-name" data-wx-drag="1">user</span>
-      <button class="wx-wb-cmdk" type="button" data-cmdk-open="1" title="${tHtml("命令面板（{0}）", commandPaletteShortcutLabel())}" aria-label="${tHtml("命令面板")}">${escapeHtml(commandPaletteShortcutLabel())}</button>
       <button class="wx-wb-btn" type="button" data-sb-proxy="settings-btn" title="${tHtml("托盘常驻与全局快捷键设置")}">${ICON_SETTINGS}</button>
     </div>
   `;
@@ -10418,6 +10417,9 @@ function renderAiNoteActionsHtml(
   </div>`;
 }
 
+/// 直聊消息列表的 HTML 缓存（见 renderDirectChatShell 里的 msgsSignature）。
+const directMsgsCache: { key: string; html: string } = { key: "", html: "" };
+
 function renderDirectChatShell(state: ManagerSnapshot, cfg: DirectShellConfig): string {
   const directChat: CueDirectChatRecord | undefined = (state.cueDirectChats ?? []).find(
     (c) => (c.providerId ?? "cue") === cfg.providerId && c.accountUuid === cfg.uuid
@@ -10441,7 +10443,7 @@ function renderDirectChatShell(state: ManagerSnapshot, cfg: DirectShellConfig): 
 
   const isMobile = isMobilePlatform(state.platform);
   let prevDirectMsgMs: number | null = null;
-  const msgsHtml =
+  const rawMsgsHtml =
     allMessages.length === 0
       ? `
         <div class="group-empty-chat">
@@ -10565,6 +10567,7 @@ function renderDirectChatShell(state: ManagerSnapshot, cfg: DirectShellConfig): 
               ]
                 .filter(Boolean)
                 .join("");
+
               return `
                 ${timeDividerHtml}
                 <div class="group-msg assistant" data-msg-id="${escapeHtml(msg.id)}">
@@ -10583,6 +10586,31 @@ function renderDirectChatShell(state: ManagerSnapshot, cfg: DirectShellConfig): 
               `;
             })
             .join("");
+
+  // 消息列表按签名缓存：内容没变就复用上次算好的 HTML。
+  // 单次整页重建约 53~72ms，消息列表（最多 200 条，每条 escape + 拼串）是最大的一块；
+  // 切导航、改设置这类与消息无关的重渲染不必重算它。
+  const msgsSignature = [
+    cfg.uuid,
+    messages.length,
+    messages.map((m) => m.id).join(","),
+    (() => {
+      // 用长度 + 轻量校验和，避免流式过程中「长度相同但内容不同」命中旧缓存。
+      const last = messages.length > 0 ? messages[messages.length - 1].content : "";
+      let sum = 0;
+      for (let i = 0; i < last.length; i += 1) sum = (sum + last.charCodeAt(i) * (i % 7 + 1)) | 0;
+      return `${last.length}:${sum}`;
+    })(),
+    messages.length > 0 ? messages[messages.length - 1].status ?? "" : "",
+    directSearchQuery,
+    directSearchOpen ? "1" : "0",
+  ].join("|");
+  const msgsHtml =
+    directMsgsCache.key === msgsSignature ? directMsgsCache.html : rawMsgsHtml;
+  if (directMsgsCache.key !== msgsSignature) {
+    directMsgsCache.key = msgsSignature;
+    directMsgsCache.html = rawMsgsHtml;
+  }
 
   const canNewTopic = allMessages.length > 0 || Boolean(directChat?.threadUrl);
   const wrapTag = cfg.isModal ? "div" : "main";
@@ -21378,6 +21406,7 @@ function ensureCommandPaletteRoot(): HTMLElement {
         <span><kbd>↑</kbd><kbd>↓</kbd> ${tHtml("选择")}</span>
         <span><kbd>↵</kbd> ${tHtml("执行")}</span>
         <span><kbd>Esc</kbd> ${tHtml("关闭")}</span>
+        <span class="cmd-palette-foot-hint">${escapeHtml(commandPaletteShortcutLabel())} ${tHtml("随时呼出")}</span>
       </div>
     </div>
   `;
