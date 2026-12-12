@@ -26,3 +26,4 @@ qq-support-bot/
 sync-server/target
 sync-server/data
 release/
+.dsh-fanout/

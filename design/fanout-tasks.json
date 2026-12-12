@@ -1,0 +1,40 @@
+[
+  {
+    "id": "t1",
+    "brief": "design/task-t1-split.md",
+    "files": ["src-tauri/src/session_manager.rs", "src/main.ts", "src/antumi.css"],
+    "constraints": [
+      "分屏状态已存在：session_manager.rs 的 InnerState.desktop_split 与 set_desktop_split 命令已经写完，不要重写，只在它上面补",
+      "前端已有 splitSecondaryKey / splitRatio / splitMenuOpen / applyDesktopSplit / renderSplitMenu 和 #desktop-split-toggle-btn，先读再改",
+      "本任务需要目视验证，若无法截图就明确写「未目视验证」，不要谎称通过"
+    ]
+  },
+  {
+    "id": "t2",
+    "brief": "design/task-t2-theater.md",
+    "files": ["src/main.ts", "src/antumi.css"],
+    "constraints": [
+      "只做前端，不要新增 Rust 命令",
+      "复用现有发送消息链路，不要绕开它另建一条",
+      "跨账号消息必须带【来自 X】前缀"
+    ]
+  },
+  {
+    "id": "t3",
+    "brief": "design/task-t3-memory.md",
+    "files": ["src-tauri/src/session_manager.rs", "src/main.ts", "src/antumi.css"],
+    "constraints": [
+      "用方案 C（ps 列 WebContent 进程 + 启动顺序启发式），UI 明确标注「估算」",
+      "formatBytes 已存在，直接复用，不要重复定义"
+    ]
+  },
+  {
+    "id": "t4",
+    "brief": "design/task-t4-command-palette.md",
+    "files": ["src/main.ts", "src/antumi.css"],
+    "constraints": [
+      "只做前端，不要新增 Rust 命令",
+      "快捷键 Cmd/Ctrl+K，必须在输入框聚焦时也能拦截，但不要影响已有快捷键"
+    ]
+  }
+]

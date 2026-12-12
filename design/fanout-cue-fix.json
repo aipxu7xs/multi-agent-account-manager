@@ -1,0 +1,23 @@
+[
+  {
+    "id": "cue-fix-a",
+    "brief": "design/task-cue-fix-a.md",
+    "files": ["src-tauri/src/session_manager.rs", "src-tauri/src/protocol_cue.rs"],
+    "constraints": [
+      "读取失败 / 空读 不等于未登录：只有服务端 401/403/unauthenticated 才允许 apply_logged_out_state",
+      "日志只能打长度、数量、claim 键名、HTTP 状态；绝对不能打印 token 原文或 cookie 值",
+      "写入 Cookie 之后必须立即读回校验一次，读到 0 枚要记录错误，且不要把账号标成已连接",
+      "严格不许碰 src/main.ts 和 src/antumi.css，另一个任务正在改它们"
+    ]
+  },
+  {
+    "id": "cue-fix-b",
+    "brief": "design/task-cue-fix-b.md",
+    "files": ["src-tauri/src/platform.rs"],
+    "constraints": [
+      "清理遗留 relay 必须先 lsregister -u 注销再删目录，不能直接 remove_dir_all",
+      "清理失败不能打断启动流程",
+      "严格不许碰 session_manager.rs / src/main.ts / src/antumi.css，其它任务正在改它们"
+    ]
+  }
+]

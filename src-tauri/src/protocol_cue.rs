@@ -17,6 +17,46 @@ const CUE_API_ORIGIN: &str = "https://api.manus.im";
 const CUE_WS_URL: &str = "wss://api.manus.im/socket.io/";
 const CUE_UA: &str = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
 
+/// 本地读不到 Cookie / Token 时的提示文案。
+///
+/// 这类失败**不代表**登录已失效：调用方必须保留原有的 `authState`，
+/// 不能据此调用 `apply_logged_out_state`（见 cue-fix-a）。
+pub const CUE_LOCAL_READ_FAILED_HINT: &str = "读取本地登录态失败，请重试或重启应用";
+
+/// 判断一条 `NeedsAuth` 文案是否真的来自服务端判定。
+///
+/// 只有服务端明确返回 HTTP 401/403、`unauthenticated` / `permission_denied`，
+/// 或 Socket.IO 44 鉴权拒绝，才算登录失效；本地空读一律不算。
+pub fn is_server_auth_rejection(message: &str) -> bool {
+  let msg = message.trim();
+  if msg.is_empty() {
+    return false;
+  }
+  const SERVER_MARKERS: [&str; 5] = [
+    "HTTP 401",
+    "HTTP 403",
+    "unauthenticated",
+    "permission_denied",
+    "鉴权失败",
+  ];
+  SERVER_MARKERS.iter().any(|marker| msg.contains(marker))
+}
+
+/// 只解析 Cookie header 里的 Cookie 名字（诊断日志用，绝不返回值）。
+pub fn cookie_names_from_header(cookie_header: &str) -> Vec<String> {
+  cookie_header
+    .split(';')
+    .filter_map(|part| part.split_once('=').map(|(name, _)| name.trim().to_string()))
+    .filter(|name| !name.is_empty())
+    .collect()
+}
+
+/// 诊断用摘要：Cookie 枚数 / 名字 / header 长度。不包含任何 Cookie 值。
+pub fn describe_cookie_header(cookie_header: &str) -> String {
+  let names = cookie_names_from_header(cookie_header);
+  format!("count={} names={:?} len={}", names.len(), names, cookie_header.len())
+}
+
 #[derive(Debug, Clone)]
 #[allow(dead_code)]
 pub struct CueIdentity {
@@ -274,6 +314,11 @@ async fn cue_rpc_post(
   body: Value,
 ) -> ProtocolOutcome<Value> {
   let url = format!("{CUE_API_ORIGIN}/{service_method}");
+  // 诊断：只记录「是否真的发出请求」，不打印 URL / Cookie / Token。
+  eprintln!(
+    "[cue-diag] rpc-request method={service_method} sent=true {}",
+    describe_cookie_header(cookie_header)
+  );
   let resp = match client
     .post(&url)
     .headers(cue_rpc_headers(cookie_header, token))
@@ -282,10 +327,27 @@ async fn cue_rpc_post(
     .await
   {
     Ok(r) => r,
-    Err(e) => return ProtocolOutcome::FallbackWebView(format!("Cue RPC 请求失败: {e}")),
+    Err(e) => {
+      // 只记失败类别（超时 / 连接 / 其它），不打印可能带 URL 的错误原文。
+      let kind = if e.is_timeout() {
+        "timeout"
+      } else if e.is_connect() {
+        "connect"
+      } else if e.is_body() || e.is_decode() {
+        "body"
+      } else {
+        "other"
+      };
+      eprintln!("[cue-diag] rpc-response method={service_method} transport={kind}");
+      return ProtocolOutcome::FallbackWebView(format!("Cue RPC 请求失败: {e}"));
+    }
   };
 
   let status = resp.status();
+  eprintln!(
+    "[cue-diag] rpc-response method={service_method} http_status={}",
+    status.as_u16()
+  );
   let text = resp.text().await.unwrap_or_default();
   if status.as_u16() == 401 || status.as_u16() == 403 {
     return ProtocolOutcome::NeedsAuth(format!("Cue 登录已失效 (HTTP {})", status.as_u16()));
@@ -324,7 +386,7 @@ pub async fn check_session(
   cookie_header: &str,
 ) -> ProtocolOutcome<CueIdentity> {
   if cookie_header.trim().is_empty() {
-    return ProtocolOutcome::NeedsAuth("缺少 Cue 登录 Cookie".to_string());
+    return ProtocolOutcome::NeedsAuth(CUE_LOCAL_READ_FAILED_HINT.to_string());
   }
   let token = extract_cue_token(cookie_header);
   let client = match build_protocol_http_client(proxy_url, 20) {
@@ -680,7 +742,7 @@ pub async fn list_cue_agents(
 ) -> ProtocolOutcome<Vec<crate::storage::CueAgentProfile>> {
   let token = extract_cue_token(cookie_header);
   if token.is_none() && cookie_header.trim().is_empty() {
-    return ProtocolOutcome::NeedsAuth("未找到有效的 Cue 登录凭据".to_string());
+    return ProtocolOutcome::NeedsAuth(CUE_LOCAL_READ_FAILED_HINT.to_string());
   }
   let client = match build_protocol_http_client(proxy_url, 20) {
     Ok(c) => c,
@@ -1451,7 +1513,7 @@ pub async fn send_and_stream_reply_with_meta(
   progress_tx: Option<tokio::sync::mpsc::UnboundedSender<String>>,
 ) -> ProtocolOutcome<CueSendResult> {
   if cookie_header.trim().is_empty() {
-    return ProtocolOutcome::NeedsAuth("缺少 Cue 登录 Cookie".to_string());
+    return ProtocolOutcome::NeedsAuth(CUE_LOCAL_READ_FAILED_HINT.to_string());
   }
   let token = extract_cue_token(cookie_header);
   let client = match build_protocol_http_client(proxy_url, 25) {
@@ -1734,7 +1796,7 @@ pub async fn fetch_session_messages(
   bound_thread_url: Option<&str>,
 ) -> ProtocolOutcome<(String, String, Vec<CueRemoteMessage>, Option<String>)> {
   if cookie_header.trim().is_empty() {
-    return ProtocolOutcome::NeedsAuth("缺少 Cue 登录 Cookie".to_string());
+    return ProtocolOutcome::NeedsAuth(CUE_LOCAL_READ_FAILED_HINT.to_string());
   }
   let token = extract_cue_token(cookie_header);
   let client = match build_protocol_http_client(proxy_url, 20) {
@@ -1806,7 +1868,7 @@ pub async fn run_cue_session_listener(
   event_tx: tokio::sync::mpsc::UnboundedSender<(String, Option<String>, Vec<CueRemoteMessage>)>,
 ) -> CueListenerOutcome {
   if cookie_header.trim().is_empty() {
-    return CueListenerOutcome::NeedsAuth("缺少 Cue 登录 Cookie".to_string());
+    return CueListenerOutcome::NeedsAuth(CUE_LOCAL_READ_FAILED_HINT.to_string());
   }
   let token = extract_cue_token(cookie_header);
   let client = match build_protocol_http_client(proxy_url, 20) {
@@ -2204,5 +2266,27 @@ mod tests {
       classify_cue_attachment_kind("https://cdn.example.com/clip.mp4", Some("video/mp4"), Some("clip.mp4")),
       "video"
     );
+  }
+
+  #[test]
+  fn only_server_side_rejections_count_as_logged_out() {
+    // 本地空读 / 本地读取失败都不是登录失效
+    assert!(!is_server_auth_rejection(CUE_LOCAL_READ_FAILED_HINT));
+    assert!(!is_server_auth_rejection("Cue 用户登录态无效"));
+    assert!(!is_server_auth_rejection(""));
+    assert!(!is_server_auth_rejection("Cue RPC 请求失败: connection reset"));
+    // 服务端明确 401/403 / unauthenticated 才算
+    assert!(is_server_auth_rejection("Cue 登录已失效 (HTTP 401)"));
+    assert!(is_server_auth_rejection("Cue 登录已失效 (HTTP 403)"));
+    assert!(is_server_auth_rejection("Cue 认证失效 (unauthenticated)"));
+    assert!(is_server_auth_rejection("Cue Socket.IO 鉴权失败: 44{}"));
+    // 只解析名字，不碰值
+    assert_eq!(
+      cookie_names_from_header("cue_session_id=secret_a; session_id=secret_b; ; broken"),
+      vec!["cue_session_id".to_string(), "session_id".to_string()]
+    );
+    let summary = describe_cookie_header("cue_session_id=secret_a; session_id=secret_b");
+    assert_eq!(summary, "count=2 names=[\"cue_session_id\", \"session_id\"] len=44");
+    assert!(!summary.contains("secret"));
   }
 }

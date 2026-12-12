@@ -81,7 +81,33 @@ node scripts/dsh-bridge/bridge.mjs --mode http --port 7717
 {"ok":true,"text":"可用"}
 ```
 
-> 说明：`@deepseek-ai/dsh` 的 `headless` 能力由独立的 `headless` profile 提供，且默认禁用托管凭据存储；当未设置 `DEEPSEEK_API_KEY` 且报 `MISSING_CREDENTIAL` 时，`dsh.mjs` 会自动使用临时 `--patch` 启用本机 `deepseek-account` 凭据重试一次。
+> 说明：`@deepseek-ai/dsh` 的 `headless` 能力由独立的 `headless` profile 提供，且默认禁用托管凭据存储。`dsh.mjs` 在首次运行失败且未设置 `DEEPSEEK_API_KEY` 时，会把临时 `--patch` 重试一次。触发条件现在是这三类报错：
+>
+> - `MISSING_CREDENTIAL`（没有 API key）
+> - `ACCOUNT_SIGN_IN_REQUIRED`（凭据 / 账号平台插件被 headless bundle 关掉了）
+> - `NO_ADAPTER`（默认 provider 是只有 desktop 才装的 connector，比如 `workbuddy`）
+>
+> 重试用的 provider 由 `resolveHeadlessModel()` 决定：优先 `DSH_BRIDGE_PROVIDER` / `DSH_BRIDGE_MODEL` 环境变量，其次继承 desktop 默认值（**但只接受** `deepseek-account` / `deepseek-official`），否则回落 `deepseek-account / deepseek-flash`。
+
+### `/turn` 的前置条件
+
+`headless` profile 默认没有装 `@deepseek-ai/dsh-llm-deepseek-account`，也没有把默认模型指向本机账号。一次性配好（本机已配）：
+
+```sh
+# 必须用与 dsh 运行时同版本的精确版本号，registry 上的 latest 会因引擎不兼容被拒
+dsh plugin --profile headless add @deepseek-ai/dsh-llm-deepseek-account@0.2.1-rc.4
+```
+
+再把 `~/.dsh/profiles/headless/cordis.patch.yml` 设成：
+
+```yaml
+- id: agent-default-model
+  config:
+    provider: deepseek-account
+    model: deepseek-flash
+```
+
+想让 headless 用别的已安装 provider，设环境变量即可：`DSH_BRIDGE_PROVIDER` / `DSH_BRIDGE_MODEL`。
 
 ## MCP 模式（stdio）
 
@@ -186,4 +212,34 @@ stdout 输出两行合法 JSON：
 ```json
 {"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"2024-11-05","capabilities":{"tools":{}},"serverInfo":{"name":"dsh-bridge","version":"0.1.0"}}}
 {"jsonrpc":"2.0","id":2,"result":{"tools":[{"name":"dsh_plugins_list","description":"List installed DSH plugins and runtime status for a profile.","inputSchema":{"type":"object","properties":{"profile":{"type":"string","description":"DSH profile name (defaults to configured bridge profile, e.g. web)."}},"additionalProperties":false}},{"name":"dsh_plugin_manage","description":"Install or remove DSH plugins in a profile via dsh plugin.","inputSchema":{"type":"object","properties":{"profile":{"type":"string","description":"DSH profile name (defaults to configured bridge profile, e.g. web)."},"action":{"type":"string","enum":["add","remove"],"description":"Plugin action to execute."},"packages":{"type":"array","items":{"type":"string"},"minItems":1,"description":"Package names or versioned specs."}},"required":["action","packages"],"additionalProperties":false}},{"name":"dsh_turn","description":"Run a one-shot headless turn through DSH and return its text response.","inputSchema":{"type":"object","properties":{"profile":{"type":"string","description":"DSH profile name (defaults to configured bridge profile, e.g. web)."},"prompt":{"type":"string","description":"Prompt text to send to dsh headless."}},"required":["prompt"],"additionalProperties":false}}]}}
+```
+
+### 3. `/turn` 打通自检（2026-12-12）
+
+修复前：`{"ok":false,"text":"","log":"dsh: NO_ADAPTER: no adapter registered for provider \"workbuddy\""}`
+
+根因链：
+
+1. `headless` profile 默认 provider 是 `dsh-base` 里的 `deepseek-official`，走 API key 路线 → `MISSING_CREDENTIAL`
+2. 兜底读 desktop 默认模型拼 `--patch` → desktop 当时是 `workbuddy / hy4flash-free`
+3. `workbuddy` 是 desktop 专属 connector，`headless` 无此 adapter → `NO_ADAPTER`
+
+修复后（同一条请求）：
+
+```json
+{"ok":true,"text":"可用"}
+```
+
+能力探针（证明是真 agent，不是纯文本回显）：
+
+```
+prompt:   在 /tmp/dsh-cap-probe.txt 写入一行文本：bridge-capability-ok。然后运行 cat 读回。
+response: {"ok":true,"text":"bridge-capability-ok"}
+磁盘:     /tmp/dsh-cap-probe.txt 内容 = bridge-capability-ok
+```
+
+stderr 诊断（正常，不影响结果）：
+
+```
+[llm-deepseek-account] model listing from https://api.deepseek.com/models loaded 2 model(s), skipped 0 row(s)
 ```

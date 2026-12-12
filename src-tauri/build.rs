@@ -54,6 +54,7 @@ const APP_COMMANDS: &[&str] = &[
   "clear_cue_direct_chat",
   "set_account_lightweight_chat",
   "prewarm_account",
+  "webview_memory_usage",
   "batch_set_lightweight_chat",
   "send_direct_message",
   "resolve_direct_approval",

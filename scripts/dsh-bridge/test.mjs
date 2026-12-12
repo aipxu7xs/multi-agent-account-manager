@@ -5,6 +5,7 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import fs from 'node:fs/promises';
+import fsSync from 'node:fs';
 import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
@@ -566,4 +567,81 @@ test('MCP 模式 stderr 不污染 stdout', { timeout: 30_000 }, async (t) => {
   }
   assert.doesNotMatch(client.lines.join('\n'), /dsh-bridge:mcp/);
   assert.match(client.stderr(), /\[dsh-bridge:mcp\]/, '日志应走 stderr');
+});
+
+// ---- resolveHeadlessModel：headless 派发时的 provider 选择 ----
+// 这是一个真实踩过的坑：desktop 默认 provider 是只有 desktop 才装的 connector（workbuddy），
+// 直接继承到 headless 会得到 NO_ADAPTER。这里把规则钉死。
+
+const { resolveHeadlessModel } = await import('./dsh.mjs');
+
+function fakeDshHome(t, desktopPatchYaml) {
+  const root = fsSync.mkdtempSync(path.join(os.tmpdir(), 'dsh-home-'));
+  t.after(() => fsSync.rmSync(root, { recursive: true, force: true }));
+  if (desktopPatchYaml !== null) {
+    const dir = path.join(root, 'profiles', 'desktop');
+    fsSync.mkdirSync(dir, { recursive: true });
+    fsSync.writeFileSync(path.join(dir, 'cordis.patch.yml'), desktopPatchYaml, 'utf8');
+  }
+  return root;
+}
+
+function withEnv(t, vars) {
+  const saved = {};
+  for (const [k, v] of Object.entries(vars)) {
+    saved[k] = process.env[k];
+    if (v === undefined) delete process.env[k];
+    else process.env[k] = v;
+  }
+  t.after(() => {
+    for (const [k, v] of Object.entries(saved)) {
+      if (v === undefined) delete process.env[k];
+      else process.env[k] = v;
+    }
+  });
+}
+
+test('resolveHeadlessModel: connector provider 不被继承，回落 deepseek-account', (t) => {
+  withEnv(t, { DSH_BRIDGE_PROVIDER: undefined, DSH_BRIDGE_MODEL: undefined });
+  const home = fakeDshHome(
+    t,
+    '- id: agent-default-model\n  config:\n    provider: workbuddy\n    model: hy4flash-free\n',
+  );
+  assert.deepEqual(resolveHeadlessModel(home), {
+    provider: 'deepseek-account',
+    model: 'deepseek-flash',
+  });
+});
+
+test('resolveHeadlessModel: desktop 默认是本地账号 provider 时沿用', (t) => {
+  withEnv(t, { DSH_BRIDGE_PROVIDER: undefined, DSH_BRIDGE_MODEL: undefined });
+  const home = fakeDshHome(
+    t,
+    '- id: agent-default-model\n  config:\n    provider: deepseek-account\n    model: deepseek-pro\n',
+  );
+  assert.deepEqual(resolveHeadlessModel(home), {
+    provider: 'deepseek-account',
+    model: 'deepseek-pro',
+  });
+});
+
+test('resolveHeadlessModel: 没有 desktop patch 时用兜底值', (t) => {
+  withEnv(t, { DSH_BRIDGE_PROVIDER: undefined, DSH_BRIDGE_MODEL: undefined });
+  const home = fakeDshHome(t, null);
+  assert.deepEqual(resolveHeadlessModel(home), {
+    provider: 'deepseek-account',
+    model: 'deepseek-flash',
+  });
+});
+
+test('resolveHeadlessModel: 环境变量优先于一切', (t) => {
+  withEnv(t, { DSH_BRIDGE_PROVIDER: 'deepseek-official', DSH_BRIDGE_MODEL: 'deepseek-chat' });
+  const home = fakeDshHome(
+    t,
+    '- id: agent-default-model\n  config:\n    provider: workbuddy\n    model: hy4flash-free\n',
+  );
+  assert.deepEqual(resolveHeadlessModel(home), {
+    provider: 'deepseek-official',
+    model: 'deepseek-chat',
+  });
 });

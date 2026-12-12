@@ -2997,34 +2997,178 @@ pub fn focus_main_window(app: &tauri::AppHandle) {
 }
 
 #[cfg(target_os = "macos")]
+const CUE_RELAY_LSREGISTER: &str =
+  "/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister";
+
+#[cfg(target_os = "macos")]
+const CUE_RELAY_DIR_NAME: &str = "cue-relay";
+
+#[cfg(target_os = "macos")]
+const CUE_RELAY_APP_NAME: &str = "user.app";
+
+#[cfg(target_os = "macos")]
+const CUE_RELAY_PLIST_REL_PATH: &str = "Contents/Info.plist";
+
+#[cfg(target_os = "macos")]
+const CUE_RELAY_MARKER_REL_PATH: &str = "Contents/Resources/relay-version";
+
+/// marker 版本号。改名 `叠号 → user` 后从 v4 升到 v5：
+/// 已有安装的 marker 不再命中，会强制重建一次并重新 `lsregister -R -f`。
+#[cfg(target_os = "macos")]
+const CUE_RELAY_MARKER: &str = "v5";
+
+#[cfg(target_os = "macos")]
+const CUE_RELAY_URL_SCHEME: &str = "cuedev";
+
+/// 改名 / 早期方案遗留的 relay app。启动时逐个「先注销再删除」。
+#[cfg(target_os = "macos")]
+const LEGACY_RELAY_APP_NAMES: &[&str] = &["DiehaoRelay.app", "CueLoginRelay.app", "叠号.app"];
+
+#[cfg(target_os = "macos")]
+fn cue_relay_dir(app_data_dir: &Path) -> std::path::PathBuf {
+  app_data_dir.join(CUE_RELAY_DIR_NAME)
+}
+
+#[cfg(target_os = "macos")]
+fn cue_relay_app_path(app_data_dir: &Path) -> std::path::PathBuf {
+  cue_relay_dir(app_data_dir).join(CUE_RELAY_APP_NAME)
+}
+
+#[cfg(target_os = "macos")]
+fn cue_relay_plist_path(relay_app: &Path) -> std::path::PathBuf {
+  relay_app.join(CUE_RELAY_PLIST_REL_PATH)
+}
+
+#[cfg(target_os = "macos")]
+fn cue_relay_marker_path(relay_app: &Path) -> std::path::PathBuf {
+  relay_app.join(CUE_RELAY_MARKER_REL_PATH)
+}
+
+/// 需要清理的遗留 relay app 绝对路径（可能不存在，调用方自行判存在）。
+#[cfg(target_os = "macos")]
+fn legacy_relay_app_paths(app_data_dir: &Path) -> Vec<std::path::PathBuf> {
+  LEGACY_RELAY_APP_NAMES
+    .iter()
+    .map(|name| app_data_dir.join(name))
+    .collect()
+}
+
+/// marker 内容是否已是当前版本。只有完全一致才算命中，
+/// 老版本（如 v4）或缺失都会触发一次强制重建，从而在改名 / 换路径后自愈。
+#[cfg(target_os = "macos")]
+fn relay_marker_is_current(marker: Option<&str>) -> bool {
+  marker.map(str::trim) == Some(CUE_RELAY_MARKER)
+}
+
+/// 判断 `plutil -extract CFBundleURLTypes xml1 -o -` 的输出现有是否仍声明指定 scheme。
+#[cfg(target_os = "macos")]
+fn plist_url_types_declare_scheme(plist_xml: &str, scheme: &str) -> bool {
+  plist_xml.contains(&format!("<string>{scheme}</string>"))
+}
+
+/// 轻量校验：relay app 还在，且 Info.plist 仍把 `cuedev` 声明成 URL scheme。
+///
+/// 这里刻意**不**去 `lsregister -dump` 里查路径是否已注册：本机实测 `-dump`
+/// 输出约 19MB、耗时约 10s，放在启动路径上不可接受。注册有效性改由
+/// 「每次启动无条件 `lsregister -R -f` 重注册」保证（对单个小 app 实测约 65ms），
+/// 既覆盖 LaunchServices 数据库重建，也覆盖 app 换路径，且比查询更强（幂等修复）。
+#[cfg(target_os = "macos")]
+fn cue_relay_installation_is_usable(relay_app: &Path) -> bool {
+  let plist_path = cue_relay_plist_path(relay_app);
+  if !relay_app.is_dir() || !plist_path.exists() {
+    return false;
+  }
+  let Ok(out) = std::process::Command::new("/usr/bin/plutil")
+    .args(["-extract", "CFBundleURLTypes", "xml1", "-o", "-"])
+    .arg(&plist_path)
+    .output()
+  else {
+    return false;
+  };
+  if !out.status.success() {
+    return false;
+  }
+  plist_url_types_declare_scheme(&String::from_utf8_lossy(&out.stdout), CUE_RELAY_URL_SCHEME)
+}
+
+#[cfg(target_os = "macos")]
+fn register_cue_relay_app(relay_app: &Path) -> Result<(), String> {
+  let reg = std::process::Command::new(CUE_RELAY_LSREGISTER)
+    .args(["-R", "-f"])
+    .arg(relay_app)
+    .output()
+    .map_err(|e| format!("注册 Cue 回调协议失败: {e}"))?;
+  if !reg.status.success() {
+    let err = String::from_utf8_lossy(&reg.stderr);
+    return Err(format!("注册 cuedev:// 协议失败: {}", err.trim()));
+  }
+  Ok(())
+}
+
+/// 清理遗留 relay：**先 `lsregister -u` 注销，再删目录**。
+///
+/// 直接 `remove_dir_all` 会在 LaunchServices 里留下指向不存在路径的注册项；
+/// 反过来先删后注销则根本无从注销。全程忽略失败，绝不打断启动。
+#[cfg(target_os = "macos")]
+fn unregister_and_remove_legacy_relay(legacy: &Path) {
+  if !legacy.exists() {
+    return;
+  }
+  let unregistered = std::process::Command::new(CUE_RELAY_LSREGISTER)
+    .arg("-u")
+    .arg(legacy)
+    .output()
+    .map(|out| out.status.success())
+    .unwrap_or(false);
+  if !unregistered {
+    eprintln!(
+      "[cue-relay] 遗留 relay 注销失败，仍继续删除: {}",
+      legacy.display()
+    );
+  }
+  if let Err(err) = std::fs::remove_dir_all(legacy) {
+    eprintln!(
+      "[cue-relay] 清理遗留 relay 失败 {}: {err}",
+      legacy.display()
+    );
+  }
+}
+
+#[cfg(target_os = "macos")]
 fn ensure_cue_callback_scheme_registered(app_data_dir: &Path) -> Result<(), String> {
-  const RELAY_MARKER: &str = "v4";
-  let lsreg = "/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister";
   let _ = std::fs::create_dir_all(app_data_dir);
 
-  for legacy_name in ["DiehaoRelay.app", "CueLoginRelay.app"] {
-    let legacy = app_data_dir.join(legacy_name);
-    if legacy.exists() {
-      let _ = std::process::Command::new(lsreg)
-        .args(["-u"])
-        .arg(&legacy)
-        .output();
-      let _ = std::fs::remove_dir_all(&legacy);
-    }
+  // 1) 清掉改名残留（DiehaoRelay / CueLoginRelay / 叠号）。
+  for legacy in legacy_relay_app_paths(app_data_dir) {
+    unregister_and_remove_legacy_relay(&legacy);
   }
 
-  let relay_dir = app_data_dir.join("cue-relay");
+  let relay_dir = cue_relay_dir(app_data_dir);
   let _ = std::fs::create_dir_all(&relay_dir);
-  let relay_app = relay_dir.join("user.app");
-  let plist_path = relay_app.join("Contents/Info.plist");
-  let marker_path = relay_app.join("Contents/Resources/relay-version");
-  if relay_app.exists()
-    && plist_path.exists()
-    && std::fs::read_to_string(&marker_path).ok().as_deref() == Some(RELAY_MARKER)
-  {
-    return Ok(());
+  let relay_app = cue_relay_app_path(app_data_dir);
+  let plist_path = cue_relay_plist_path(&relay_app);
+  let marker_path = cue_relay_marker_path(&relay_app);
+
+  // 2) marker 命中不再直接返回，还要校验安装仍可用，否则重建。
+  let marker_current =
+    relay_marker_is_current(std::fs::read_to_string(&marker_path).ok().as_deref());
+  let needs_rebuild = if relay_app.exists() && plist_path.exists() && marker_current {
+    !cue_relay_installation_is_usable(&relay_app)
+  } else {
+    true
+  };
+
+  if !needs_rebuild {
+    // 安装可用：仍然无条件重注册一次，用来修「LaunchServices 数据库被重建 /
+    // app 路径变化」导致的注册缺失。只对一个小 app 做，实测 ~65ms。
+    return register_cue_relay_app(&relay_app);
   }
 
+  // 重建前先注销旧 bundle，避免删掉后残留指向不存在路径的注册项。
+  let _ = std::process::Command::new(CUE_RELAY_LSREGISTER)
+    .arg("-u")
+    .arg(&relay_app)
+    .output();
   let _ = std::fs::remove_dir_all(&relay_app);
   let script = concat!(
     "on open location this_URL\n",
@@ -3086,18 +3230,10 @@ fn ensure_cue_callback_scheme_registered(app_data_dir: &Path) -> Result<(), Stri
     return Err(format!("签名 Cue 回调组件失败: {}", err.trim()));
   }
 
-  let reg = std::process::Command::new(lsreg)
-    .args(["-R", "-f"])
-    .arg(&relay_app)
-    .output()
-    .map_err(|e| format!("注册 Cue 回调协议失败: {e}"))?;
-  if !reg.status.success() {
-    let err = String::from_utf8_lossy(&reg.stderr);
-    return Err(format!("注册 cuedev:// 协议失败: {}", err.trim()));
-  }
+  register_cue_relay_app(&relay_app)?;
 
   let _ = std::fs::create_dir_all(relay_app.join("Contents/Resources"));
-  let _ = std::fs::write(&marker_path, RELAY_MARKER);
+  let _ = std::fs::write(&marker_path, CUE_RELAY_MARKER);
   Ok(())
 }
 
@@ -4522,5 +4658,68 @@ mod tests {
     for bad_code in [403, 407, 429, 451, 500, 502, 503, 504] {
       assert!(classify_proxy_probe_status(bad_code).is_err(), "expected {bad_code} err");
     }
+  }
+
+  #[cfg(target_os = "macos")]
+  #[test]
+  fn cue_relay_paths_are_built_under_app_data_dir() {
+    let dir = std::path::Path::new("/tmp/cue-app-data");
+    let app = cue_relay_app_path(dir);
+    assert_eq!(app, dir.join("cue-relay").join("user.app"));
+    assert_eq!(cue_relay_dir(dir), dir.join("cue-relay"));
+    assert_eq!(cue_relay_plist_path(&app), app.join("Contents/Info.plist"));
+    assert_eq!(
+      cue_relay_marker_path(&app),
+      app.join("Contents/Resources/relay-version")
+    );
+  }
+
+  #[cfg(target_os = "macos")]
+  #[test]
+  fn legacy_relay_paths_cover_rename_leftovers_only() {
+    let dir = std::path::Path::new("/tmp/cue-app-data");
+    let names: Vec<String> = legacy_relay_app_paths(dir)
+      .iter()
+      .map(|p| {
+        assert_eq!(p.parent(), Some(dir));
+        p.file_name().unwrap().to_string_lossy().into_owned()
+      })
+      .collect();
+
+    assert!(names.iter().any(|n| n == "叠号.app"), "改名前的残留必须在清理名单里");
+    assert!(names.iter().any(|n| n == "DiehaoRelay.app"));
+    assert!(names.iter().any(|n| n == "CueLoginRelay.app"));
+    // 当前正在使用的 relay 不能被当成遗留项清理掉。
+    assert!(!names.iter().any(|n| n == CUE_RELAY_APP_NAME));
+    assert_eq!(names.len(), LEGACY_RELAY_APP_NAMES.len());
+  }
+
+  #[cfg(target_os = "macos")]
+  #[test]
+  fn relay_marker_requires_exact_current_version() {
+    assert!(relay_marker_is_current(Some(CUE_RELAY_MARKER)));
+    assert!(relay_marker_is_current(Some(" v5\n")));
+    assert!(!relay_marker_is_current(Some("v4")), "老 marker 必须触发重建");
+    assert!(!relay_marker_is_current(Some("")));
+    assert!(!relay_marker_is_current(Some("v5-extra")));
+    assert!(!relay_marker_is_current(None), "缺 marker 必须触发重建");
+  }
+
+  #[cfg(target_os = "macos")]
+  #[test]
+  fn plist_url_types_scheme_detection() {
+    let with_cuedev = r#"<?xml version="1.0" encoding="UTF-8"?>
+<plist version="1.0"><array><dict>
+<key>CFBundleURLName</key><string>Cue Auth Callback</string>
+<key>CFBundleURLSchemes</key><array><string>cuedev</string></array>
+</dict></array></plist>"#;
+    assert!(plist_url_types_declare_scheme(with_cuedev, CUE_RELAY_URL_SCHEME));
+    assert!(!plist_url_types_declare_scheme(with_cuedev, "cue"));
+
+    let without_cuedev = r#"<plist version="1.0"><array><dict>
+<key>CFBundleURLSchemes</key><array><string>https</string></array>
+</dict></array></plist>"#;
+    assert!(!plist_url_types_declare_scheme(without_cuedev, CUE_RELAY_URL_SCHEME));
+    assert!(!plist_url_types_declare_scheme("", CUE_RELAY_URL_SCHEME));
   }
 }

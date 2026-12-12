@@ -5256,6 +5256,8 @@ pub struct DownloadNoticeEvent {
 struct WarmDesktopEntry {
   account_key: AccountKey,
   view_instance_id: u64,
+  /// webview 创建时刻（wall clock ms）。仅用于把 WebContent 进程按启动时间估算归因到账号。
+  created_ms: u64,
   webview_label: String,
   popup_label: Option<String>,
   paint_ready: bool,
@@ -10425,6 +10427,29 @@ impl SessionManager {
     if clean_tok.is_empty() {
       return Err("Cue 登录 Token 为空".to_string());
     }
+    // 诊断：只记录长度与 JWT 公开 claim，绝不打印 token 原文。
+    eprintln!(
+      "[cue-diag] apply-token token_len={} jwt_segments={}",
+      clean_tok.len(),
+      clean_tok.split('.').count()
+    );
+    match crate::protocol_dot::decode_jwt_payload(clean_tok) {
+      Some(claims) => {
+        let keys: Vec<&str> = claims
+          .as_object()
+          .map(|obj| obj.keys().map(String::as_str).collect())
+          .unwrap_or_default();
+        eprintln!(
+          "[cue-diag] apply-token claim_keys={:?} type={:?} email={:?} exp={:?} iat={:?}",
+          keys,
+          claims.get("type").and_then(|v| v.as_str()),
+          claims.get("email").and_then(|v| v.as_str()),
+          claims.get("exp").and_then(|v| v.as_u64()),
+          claims.get("iat").and_then(|v| v.as_u64())
+        );
+      }
+      None => eprintln!("[cue-diag] apply-token claim_keys=unparsed"),
+    }
 
     let (proxy_url, proxy_raw, profile_dir) = {
       let locked = self.inner.lock().await;
@@ -10444,9 +10469,23 @@ impl SessionManager {
 
     let cookie_header = format!("cue_session_id={clean_tok}; session_id={clean_tok}");
     let identity = match crate::protocol_cue::check_session(proxy_url.as_ref(), &cookie_header).await {
-      crate::protocol_client::ProtocolOutcome::Ok(id) => id,
-      crate::protocol_client::ProtocolOutcome::NeedsAuth(msg)
-      | crate::protocol_client::ProtocolOutcome::FallbackWebView(msg) => {
+      crate::protocol_client::ProtocolOutcome::Ok(id) => {
+        eprintln!(
+          "[cue-diag] check-session result=ok has_email={} has_quota={}",
+          id.email.is_some(),
+          id.quota_text.is_some()
+        );
+        id
+      }
+      crate::protocol_client::ProtocolOutcome::NeedsAuth(msg) => {
+        eprintln!(
+          "[cue-diag] check-session result=needs_auth server_rejection={} msg={msg}",
+          crate::protocol_cue::is_server_auth_rejection(&msg)
+        );
+        return Err(msg);
+      }
+      crate::protocol_client::ProtocolOutcome::FallbackWebView(msg) => {
+        eprintln!("[cue-diag] check-session result=fallback msg={msg}");
         return Err(msg);
       }
       crate::protocol_client::ProtocolOutcome::NeedsApproval { approval, .. } => {
@@ -10456,9 +10495,44 @@ impl SessionManager {
 
     let entry_url = Url::parse("https://cue.im/").map_err(|_| "Cue 入口地址无效".to_string())?;
     let specs = crate::protocol_cue::build_cue_cookie_specs(clean_tok);
-    self
+    let spec_names: Vec<&str> = specs.iter().map(|s| s.name.as_str()).collect();
+    eprintln!(
+      "[cue-diag] cookie-write start specs={} names={:?}",
+      specs.len(),
+      spec_names
+    );
+    let write_res = self
       .write_imported_cookies_to_store(app, &key, &entry_url, &proxy_raw, &profile_dir, &specs)
-      .await?;
+      .await;
+    let write_ok = write_res.is_ok();
+    match &write_res {
+      Ok(summary) => eprintln!(
+        "[cue-diag] cookie-write result=ok expiry_summary={}",
+        summary.is_some()
+      ),
+      Err(err) => eprintln!("[cue-diag] cookie-write result=err msg={err}"),
+    }
+    write_res?;
+
+    // 写入后立即读回校验：读到 0 枚说明 Cookie 并没真正落进 profile，
+    // 这时绝不能把账号标成「已连接」。
+    let readback = self.read_cue_cookie_header_for_key(app, &key).await;
+    let readback_desc = match &readback {
+      Ok(header) => format!("ok {}", crate::protocol_cue::describe_cookie_header(header)),
+      Err(err) => format!("err msg={err}"),
+    };
+    let readback_count = readback
+      .as_ref()
+      .map(|header| crate::protocol_cue::cookie_names_from_header(header).len())
+      .unwrap_or(0);
+    eprintln!("[cue-diag] cookie-readback result={readback_desc}");
+    if readback_count == 0 {
+      eprintln!(
+        "[cue-diag] cookie-readback empty-error write_ok={write_ok} read_err={} —— 不标记为已连接",
+        readback.is_err()
+      );
+      return Err(crate::protocol_cue::CUE_LOCAL_READ_FAILED_HINT.to_string());
+    }
 
     let resolved_id = identity.email.or(identity.name);
     let _ = self
@@ -11507,8 +11581,20 @@ impl SessionManager {
         .and_then(|c| c.thread_url.clone());
       (proxy, thread)
     };
-    let cookie_header = self.read_cue_cookie_header_for_key(app, &key).await.unwrap_or_default();
+    // 本地读取失败 / 空读 ≠ 未登录：直接跳过本轮同步，不动 authState。
+    let cookie_read = self.read_cue_cookie_header_for_key(app, &key).await;
+    let cookie_header = match &cookie_read {
+      Ok(header) => header.clone(),
+      Err(err) => {
+        eprintln!("[cue-diag] sync-messages-cookie-read result=err msg={err} —— 保留 authState");
+        return;
+      }
+    };
     if crate::protocol_cue::extract_cue_token(&cookie_header).is_none() {
+      eprintln!(
+        "[cue-diag] sync-messages-cookie-read unusable {} —— 保留 authState",
+        crate::protocol_cue::describe_cookie_header(&cookie_header)
+      );
       return;
     }
     match crate::protocol_cue::fetch_session_messages(
@@ -11532,8 +11618,16 @@ impl SessionManager {
           )
           .await;
       }
-      crate::protocol_client::ProtocolOutcome::NeedsAuth(_) => {
-        self.apply_logged_out_state(app, key, 0).await;
+      crate::protocol_client::ProtocolOutcome::NeedsAuth(msg) => {
+        let server_rejection = crate::protocol_cue::is_server_auth_rejection(&msg);
+        eprintln!(
+          "[cue-diag] sync-messages result=needs_auth server_rejection={server_rejection} msg={msg}"
+        );
+        if server_rejection {
+          self
+            .apply_logged_out_state(app, key, 0, "sync_messages_server_auth")
+            .await;
+        }
       }
       _ => {}
     }
@@ -11608,8 +11702,20 @@ impl SessionManager {
           )
         };
 
-        let cookie_header = mgr.read_cue_cookie_header_for_key(&app_h, &key).await.unwrap_or_default();
+        // 本地读取失败 / 空读 ≠ 未登录：只断开本轮监听循环，不动 authState。
+        let cookie_read = mgr.read_cue_cookie_header_for_key(&app_h, &key).await;
+        let cookie_header = match &cookie_read {
+          Ok(header) => header.clone(),
+          Err(err) => {
+            eprintln!("[cue-diag] listener-cookie-read result=err msg={err} —— 保留 authState");
+            break;
+          }
+        };
         if crate::protocol_cue::extract_cue_token(&cookie_header).is_none() {
+          eprintln!(
+            "[cue-diag] listener-cookie-read unusable {} —— 保留 authState",
+            crate::protocol_cue::describe_cookie_header(&cookie_header)
+          );
           break;
         }
 
@@ -11664,8 +11770,16 @@ impl SessionManager {
 
         match outcome {
           crate::protocol_cue::CueListenerOutcome::Stopped => break,
-          crate::protocol_cue::CueListenerOutcome::NeedsAuth(_) => {
-            mgr.apply_logged_out_state(&app_h, key, 0).await;
+          crate::protocol_cue::CueListenerOutcome::NeedsAuth(msg) => {
+            let server_rejection = crate::protocol_cue::is_server_auth_rejection(&msg);
+            eprintln!(
+              "[cue-diag] listener result=needs_auth server_rejection={server_rejection} msg={msg}"
+            );
+            if server_rejection {
+              mgr
+                .apply_logged_out_state(&app_h, key, 0, "listener_server_auth")
+                .await;
+            }
             break;
           }
           crate::protocol_cue::CueListenerOutcome::Disconnected(_) => {
@@ -11691,6 +11805,17 @@ impl SessionManager {
     });
   }
 
+  /// 只更新顶部提示，绝不改动账号 `authState`。
+  ///
+  /// 用于「本地读不到登录态」这类可重试场景：不能把账号判成未登录。
+  async fn emit_transient_notice(&self, app: &AppHandle, message: String) {
+    let mut locked = self.inner.lock().await;
+    locked.notice = Some(message);
+    let snap = Self::snapshot_from_locked(&locked);
+    drop(locked);
+    self.emit_snapshot(app, &snap);
+  }
+
   pub async fn refresh_cue_account_status(
     self: &Arc<Self>,
     app: &AppHandle,
@@ -11701,7 +11826,7 @@ impl SessionManager {
       provider_id: ProviderId::cue(),
       uuid: uuid.clone(),
     };
-    let proxy_url = {
+    let (proxy_url, was_authenticated) = {
       let locked = self.inner.lock().await;
       let acc = locked
         .store
@@ -11709,13 +11834,46 @@ impl SessionManager {
         .iter()
         .find(|a| a.provider_id == key.provider_id && a.uuid == key.uuid)
         .ok_or_else(|| "未找到对应的 Cue 账号".to_string())?;
-      Self::resolve_account_effective_proxy(&locked.store, acc)?
+      (
+        Self::resolve_account_effective_proxy(&locked.store, acc)?,
+        acc.auth_state == AuthState::Authenticated,
+      )
     };
-    let cookie_header = self.read_cue_cookie_header_for_key(app, &key).await.unwrap_or_default();
-    if cookie_header.trim().is_empty()
-      || crate::protocol_cue::extract_cue_token(&cookie_header).is_none()
-    {
-      self.apply_logged_out_state(app, key, 0).await;
+
+    // 本地读取失败 / 空读 ≠ 未登录：只记诊断日志，不动 authState。
+    let cookie_read = self.read_cue_cookie_header_for_key(app, &key).await;
+    let cookie_header = match &cookie_read {
+      Ok(header) => {
+        let has_token = crate::protocol_cue::extract_cue_token(header).is_some();
+        eprintln!(
+          "[cue-diag] refresh-cookie-read result=ok {} has_token={}",
+          crate::protocol_cue::describe_cookie_header(header),
+          has_token
+        );
+        header.clone()
+      }
+      Err(err) => {
+        eprintln!("[cue-diag] refresh-cookie-read result=err msg={err}");
+        String::new()
+      }
+    };
+    let token_missing = cookie_header.trim().is_empty()
+      || crate::protocol_cue::extract_cue_token(&cookie_header).is_none();
+    if cookie_read.is_err() || token_missing {
+      eprintln!(
+        "[cue-diag] refresh-cookie-read unusable read_err={} token_missing={} was_authenticated={} —— 保留 authState",
+        cookie_read.is_err(),
+        token_missing,
+        was_authenticated
+      );
+      if was_authenticated {
+        self
+          .emit_transient_notice(
+            app,
+            crate::protocol_cue::CUE_LOCAL_READ_FAILED_HINT.to_string(),
+          )
+          .await;
+      }
       return Ok(self.get_snapshot().await);
     }
 
@@ -11752,9 +11910,25 @@ impl SessionManager {
           mgr_sync.sync_cue_direct_messages(&app_sync, &uuid_sync).await;
         });
       }
-      crate::protocol_client::ProtocolOutcome::NeedsAuth(_) => {
-        self.stop_cue_realtime_listener(&uuid);
-        self.apply_logged_out_state(app, key, 0).await;
+      crate::protocol_client::ProtocolOutcome::NeedsAuth(msg) => {
+        let server_rejection = crate::protocol_cue::is_server_auth_rejection(&msg);
+        eprintln!(
+          "[cue-diag] refresh-check-session result=needs_auth server_rejection={server_rejection} msg={msg}"
+        );
+        if server_rejection {
+          self.stop_cue_realtime_listener(&uuid);
+          self
+            .apply_logged_out_state(app, key, 0, "refresh_server_auth")
+            .await;
+        } else if was_authenticated {
+          // 服务端没有明确判 401/403，只是这次没拿到可用身份：先保留登录态。
+          self
+            .emit_transient_notice(
+              app,
+              crate::protocol_cue::CUE_LOCAL_READ_FAILED_HINT.to_string(),
+            )
+            .await;
+        }
       }
       crate::protocol_client::ProtocolOutcome::FallbackWebView(err) => {
         let mut locked = self.inner.lock().await;
@@ -11889,7 +12063,33 @@ impl SessionManager {
         .ok_or_else(|| "未找到对应的 Cue 账号".to_string())?;
       Self::resolve_account_effective_proxy(&locked.store, acc)?
     };
-    let cookie_header = self.read_cue_cookie_header_for_key(app, &key).await.unwrap_or_default();
+    // 本地读取失败 / 空读 ≠ 未登录：直接返回可重试错误，不动 authState。
+    let cookie_read = self.read_cue_cookie_header_for_key(app, &key).await;
+    let cookie_header = match &cookie_read {
+      Ok(header) => {
+        let has_token = crate::protocol_cue::extract_cue_token(header).is_some();
+        eprintln!(
+          "[cue-diag] sync-agents-cookie-read result=ok {} has_token={}",
+          crate::protocol_cue::describe_cookie_header(header),
+          has_token
+        );
+        header.clone()
+      }
+      Err(err) => {
+        eprintln!("[cue-diag] sync-agents-cookie-read result=err msg={err}");
+        String::new()
+      }
+    };
+    let token_missing = cookie_header.trim().is_empty()
+      || crate::protocol_cue::extract_cue_token(&cookie_header).is_none();
+    if cookie_read.is_err() || token_missing {
+      eprintln!(
+        "[cue-diag] sync-agents-cookie-read unusable read_err={} token_missing={} —— 保留 authState",
+        cookie_read.is_err(),
+        token_missing
+      );
+      return Err(crate::protocol_cue::CUE_LOCAL_READ_FAILED_HINT.to_string());
+    }
     match crate::protocol_cue::list_cue_agents(proxy_url.as_ref(), &cookie_header).await {
       crate::protocol_client::ProtocolOutcome::Ok(remote) => {
         self.apply_remote_cue_agents(app, &uuid, remote).await;
@@ -11909,7 +12109,15 @@ impl SessionManager {
         Ok(snap)
       }
       crate::protocol_client::ProtocolOutcome::NeedsAuth(m) => {
-        self.apply_logged_out_state(app, key, 0).await;
+        let server_rejection = crate::protocol_cue::is_server_auth_rejection(&m);
+        eprintln!(
+          "[cue-diag] sync-agents result=needs_auth server_rejection={server_rejection} msg={m}"
+        );
+        if server_rejection {
+          self
+            .apply_logged_out_state(app, key, 0, "sync_agents_server_auth")
+            .await;
+        }
         Err(m)
       }
       crate::protocol_client::ProtocolOutcome::FallbackWebView(m) => Err(m),
@@ -13310,7 +13518,9 @@ impl SessionManager {
           Ok(snap)
         }
         crate::protocol_client::ProtocolOutcome::NeedsAuth(msg) => {
-          self.apply_logged_out_state(app, key, 0).await;
+          self
+            .apply_logged_out_state(app, key, 0, "hark_refresh_server_auth")
+            .await;
           let mut locked = self.inner.lock().await;
           if emit_notice {
             locked.notice = Some(msg);
@@ -13360,7 +13570,9 @@ impl SessionManager {
           Ok(snap)
         }
         crate::protocol_client::ProtocolOutcome::NeedsAuth(msg) => {
-          self.apply_logged_out_state(app, key, 0).await;
+          self
+            .apply_logged_out_state(app, key, 0, "muse_refresh_server_auth")
+            .await;
           let mut locked = self.inner.lock().await;
           if emit_notice {
             locked.notice = Some(msg);
@@ -13411,7 +13623,9 @@ impl SessionManager {
           Ok(snap)
         }
         crate::protocol_client::ProtocolOutcome::NeedsAuth(msg) => {
-          self.apply_logged_out_state(app, key, 0).await;
+          self
+            .apply_logged_out_state(app, key, 0, "xiaodou_refresh_server_auth")
+            .await;
           let mut locked = self.inner.lock().await;
           if emit_notice {
             locked.notice = Some(msg);
@@ -13476,7 +13690,9 @@ impl SessionManager {
           Ok(snap)
         }
         crate::protocol_client::ProtocolOutcome::NeedsAuth(msg) => {
-          self.apply_logged_out_state(app, key, 0).await;
+          self
+            .apply_logged_out_state(app, key, 0, "dot_refresh_server_auth")
+            .await;
           let mut locked = self.inner.lock().await;
           if emit_notice {
             locked.notice = Some(msg);
@@ -14295,10 +14511,19 @@ impl SessionManager {
         let locked = mgr.inner.lock().await;
         locked.app_data_dir.join("profiles").join(&key.uuid)
       };
-      let cookie_header = mgr
+      let cookie_read = mgr
         .read_protocol_cookie_header_for_key(&app_handle, &key)
-        .await
-        .unwrap_or_default();
+        .await;
+      let cookie_read_error = cookie_read.is_err();
+      let cookie_header = cookie_read.unwrap_or_default();
+      // 诊断：读取结果 / Cookie 形状（名字与长度，绝不含值）。
+      if key.provider_id.is_cue() {
+        eprintln!(
+          "[cue-diag] send-cookie-read result={} {}",
+          if cookie_read_error { "err" } else { "ok" },
+          crate::protocol_cue::describe_cookie_header(&cookie_header)
+        );
+      }
       let has_dot_auth = key.provider_id.is_dot()
         && (crate::protocol_dot::has_oauth_credentials(&dot_profile_dir)
           || crate::protocol_dot::has_dot_auth_cookie(&cookie_header));
@@ -14315,8 +14540,26 @@ impl SessionManager {
         if let Ok(mut map) = mgr.direct_inflight_cancels.lock() {
           map.remove(&cancel_key);
         }
+        // 只有「本来就没登录过」才提示重新授权；已登录账号读不到本地 Cookie
+        // 属于可重试的读取失败，不能误导用户反复重登。
+        let cue_local_read_failed = if !key.provider_id.is_cue() {
+          false
+        } else if cookie_read_error {
+          true
+        } else {
+          let locked = mgr.inner.lock().await;
+          locked.store.accounts.iter().any(|a| {
+            a.provider_id == key.provider_id
+              && a.uuid == key.uuid
+              && a.auth_state == AuthState::Authenticated
+          })
+        };
         let hint = if key.provider_id.is_cue() {
-          "缺少 Cue 登录凭据，请重新授权".to_string()
+          if cue_local_read_failed {
+            crate::protocol_cue::CUE_LOCAL_READ_FAILED_HINT.to_string()
+          } else {
+            "缺少 Cue 登录凭据，请重新授权".to_string()
+          }
         } else if key.provider_id.is_dot() {
           "请点击「打开系统浏览器登录」完成 OpenAI 授权".to_string()
         } else if key.provider_id.is_xiaodou() {
@@ -14339,7 +14582,19 @@ impl SessionManager {
             true,
           )
           .await;
+        if key.provider_id.is_cue() {
+          eprintln!(
+            "[cue-diag] send-cookie-read bail-out http_request_sent=false read_error={cookie_read_error} header_len={}",
+            cookie_header.len()
+          );
+        }
         return;
+      }
+      if key.provider_id.is_cue() {
+        eprintln!(
+          "[cue-diag] send-cookie-read proceed http_request_sent=true header_len={}",
+          cookie_header.len()
+        );
       }
 
       let (prog_tx, mut prog_rx) = tokio::sync::mpsc::unbounded_channel::<String>();
@@ -14622,6 +14877,13 @@ impl SessionManager {
           });
         }
         crate::protocol_client::ProtocolOutcome::NeedsAuth(msg) => {
+          if key.provider_id.is_cue() {
+            // 这里只把回复标记为需要授权，不改 authState（登录态由服务端判定）。
+            eprintln!(
+              "[cue-diag] send result=needs_auth server_rejection={} msg={msg}",
+              crate::protocol_cue::is_server_auth_rejection(&msg)
+            );
+          }
           mgr.invalidate_windows_protocol_cookie_cache(&base_account_key(&key));
           if key.provider_id.is_cue() {
             mgr.stop_cue_realtime_listener(&key.uuid);
@@ -21204,7 +21466,14 @@ impl SessionManager {
                       && a.auth_state == AuthState::Authenticated
                   })
                 };
-                mgr.apply_logged_out_state(&app_handle, key.clone(), vid).await;
+                mgr
+                  .apply_logged_out_state(
+                    &app_handle,
+                    key.clone(),
+                    vid,
+                    "webview_probe_logged_out",
+                  )
+                  .await;
                 if probe.stale_session && was_auth && probe.typed.is_empty() {
                   if key.provider_id.is_muse() {
                     if let Ok(u) = Url::parse("https://muse.ai/api/logout") {
@@ -22853,6 +23122,7 @@ impl SessionManager {
         WarmDesktopEntry {
           account_key: key.clone(),
           view_instance_id,
+          created_ms: now_ms(),
           webview_label: webview_label.clone(),
           popup_label: None,
           paint_ready: false,
@@ -23287,6 +23557,7 @@ impl SessionManager {
         WarmDesktopEntry {
           account_key: key.clone(),
           view_instance_id,
+          created_ms: now_ms(),
           webview_label: webview_label.clone(),
           popup_label: None,
           paint_ready: false,
@@ -24110,6 +24381,7 @@ impl SessionManager {
               uuid: norm_uuid,
             },
             view_instance_id,
+            "mobile_session_logged_out",
           )
           .await;
       }
@@ -24617,7 +24889,7 @@ impl SessionManager {
           consecutive_logged_out = consecutive_logged_out.saturating_add(1);
           if consecutive_logged_out >= 2 {
             mgr
-              .apply_logged_out_state(&app, key.clone(), view_instance_id)
+              .apply_logged_out_state(&app, key.clone(), view_instance_id, "webview_tick_logged_out")
               .await;
             if probe.stale_session
               && !stale_session_reset_done
@@ -24923,12 +25195,34 @@ impl SessionManager {
     Some(Self::snapshot_from_locked(locked))
   }
 
+  /// 把账号标记为未登录。
+  ///
+  /// `reason` 必须说明调用方与依据（例如 `refresh_server_401` / `sync_server_401`），
+  /// 只有服务端明确 401/403/`unauthenticated` 才允许调用；本地读不到 Cookie 不得调用。
   async fn apply_logged_out_state(
     &self,
     app: &AppHandle,
     key: AccountKey,
     view_instance_id: u64,
+    reason: &'static str,
   ) {
+    let auth_state_before = {
+      let locked = self.inner.lock().await;
+      locked
+        .store
+        .accounts
+        .iter()
+        .find(|a| a.provider_id == key.provider_id && a.uuid == key.uuid)
+        .map(|a| a.auth_state)
+        .unwrap_or(AuthState::Unknown)
+    };
+    eprintln!(
+      "[auth-diag] apply-logged-out provider={} reason={} view_instance_id={} auth_state_before={:?}",
+      key.provider_id.as_str(),
+      reason,
+      view_instance_id,
+      auth_state_before
+    );
     self.invalidate_windows_protocol_cookie_cache(&base_account_key(&key));
     if key.provider_id.is_cue() {
       self.stop_cue_realtime_listener(&key.uuid);
@@ -31014,7 +31308,7 @@ impl SessionManager {
           .to_string();
         let final_status = if status_str == "logged_out" || status_str == "needs_auth" {
           self
-            .apply_logged_out_state(app, member_key.clone(), view_instance_id)
+            .apply_logged_out_state(app, member_key.clone(), view_instance_id, "channel_send_logged_out")
             .await;
           GroupReplyStatus::NeedsAuth
         } else if status_str == "page_error" {
@@ -33282,10 +33576,339 @@ struct DesktopProbeResult {
   pending_hotkey: Option<u8>,
 }
 
+/// 单个 webview（或未归因的 WebContent 进程）的内存占用，数值为估算值，单位 byte。
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WebviewMemory {
+  /// webview label（未归因的进程用 `webkit-other-<pid>` 占位）。
+  pub label: String,
+  pub rss_bytes: u64,
+  /// 归一化后的账号标识，前端据此把内存映射到账号；未归因进程为空。
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub provider_id: Option<String>,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub uuid: Option<String>,
+}
+
+/// 采样本进程名下的 WebContent 进程，并按启动时间近似归因到账号 webview。
+///
+/// 方案 C：macOS 上 WKWebView 的内容进程是独立的 `com.apple.WebKit.WebContent`，
+/// Tauri 没有暴露内容进程 PID，因此只能 `ps` 列出进程 + 启动时间启发式配对。
+/// 结果仅用于 UI 上的「估算」展示，不作为精确计量。
+#[tauri::command]
+pub async fn webview_memory_usage(
+  mgr: tauri::State<'_, Arc<SessionManager>>,
+) -> Result<Vec<WebviewMemory>, String> {
+  #[cfg(target_os = "macos")]
+  {
+    let views = {
+      let locked = mgr.inner.lock().await;
+      let mut views: Vec<AccountWebviewRef> = locked
+        .warm_pool
+        .values()
+        .map(|entry| AccountWebviewRef {
+          instance_id: entry.view_instance_id,
+          created_ms: entry.created_ms,
+          label: entry.webview_label.clone(),
+          provider_id: entry.account_key.provider_id.as_str().to_string(),
+          uuid: entry.account_key.uuid.clone(),
+        })
+        .collect();
+      views.sort_by_key(|view| (view.created_ms, view.instance_id));
+      views
+    };
+    let processes = tauri::async_runtime::spawn_blocking(sample_app_webcontent_processes)
+      .await
+      .map_err(|err| format!("采样 WebContent 进程失败: {err}"))??;
+    Ok(assign_webcontent_memory(&views, &processes, now_ms()))
+  }
+  #[cfg(not(target_os = "macos"))]
+  {
+    let _ = &mgr;
+    Ok(Vec::new())
+  }
+}
+
+#[cfg(target_os = "macos")]
+#[derive(Debug, Clone)]
+struct AccountWebviewRef {
+  instance_id: u64,
+  created_ms: u64,
+  label: String,
+  provider_id: String,
+  uuid: String,
+}
+
+#[cfg(target_os = "macos")]
+#[derive(Debug, Clone)]
+struct WebContentProcess {
+  pid: u32,
+  rss_bytes: u64,
+  started_ago_secs: u64,
+}
+
+#[cfg(target_os = "macos")]
+fn sample_app_webcontent_processes() -> Result<Vec<WebContentProcess>, String> {
+  let output = std::process::Command::new("/bin/ps")
+    .args(["-Ao", "pid=,ppid=,rss=,etime=,comm="])
+    .output()
+    .map_err(|err| format!("读取进程列表失败: {err}"))?;
+  if !output.status.success() {
+    return Err(format!("ps 执行失败: {}", output.status));
+  }
+  let stdout = String::from_utf8_lossy(&output.stdout);
+  Ok(collect_app_webcontent_processes(&stdout, std::process::id()))
+}
+
+/// 解析 `ps -Ao pid=,ppid=,rss=,etime=,comm=` 的输出，只保留本进程后代中的 WebContent。
+#[cfg(target_os = "macos")]
+fn collect_app_webcontent_processes(ps_stdout: &str, root_pid: u32) -> Vec<WebContentProcess> {
+  struct PsRow {
+    pid: u32,
+    ppid: u32,
+    rss_kb: u64,
+    elapsed_secs: u64,
+    comm: String,
+  }
+
+  let rows: Vec<PsRow> = ps_stdout
+    .lines()
+    .filter_map(|line| {
+      let mut fields = line.split_whitespace();
+      let pid = fields.next()?.parse::<u32>().ok()?;
+      let ppid = fields.next()?.parse::<u32>().ok()?;
+      let rss_kb = fields.next()?.parse::<u64>().ok()?;
+      let elapsed_secs = parse_etime_secs(fields.next()?);
+      let comm = fields.collect::<Vec<_>>().join(" ");
+      Some(PsRow {
+        pid,
+        ppid,
+        rss_kb,
+        elapsed_secs,
+        comm,
+      })
+    })
+    .collect();
+
+  let parents: HashMap<u32, u32> = rows.iter().map(|row| (row.pid, row.ppid)).collect();
+  rows
+    .into_iter()
+    .filter(|row| row.comm.contains("WebContent"))
+    .filter(|row| is_descendant_of(row.pid, &parents, root_pid))
+    .map(|row| WebContentProcess {
+      pid: row.pid,
+      rss_bytes: row.rss_kb.saturating_mul(1024),
+      started_ago_secs: row.elapsed_secs,
+    })
+    .collect()
+}
+
+/// 解析 `ps` 的 etime（`[[dd-]hh:]mm:ss`）为秒。
+#[cfg(target_os = "macos")]
+fn parse_etime_secs(raw: &str) -> u64 {
+  let (days, rest) = match raw.split_once('-') {
+    Some((days, rest)) => (days.parse::<u64>().unwrap_or(0), rest),
+    None => (0, raw),
+  };
+  let parts: Vec<u64> = rest
+    .split(':')
+    .filter_map(|part| part.trim().parse::<u64>().ok())
+    .collect();
+  let (hours, minutes, seconds) = match parts.as_slice() {
+    [hours, minutes, seconds] => (*hours, *minutes, *seconds),
+    [minutes, seconds] => (0, *minutes, *seconds),
+    [seconds] => (0, 0, *seconds),
+    _ => (0, 0, 0),
+  };
+  days
+    .saturating_mul(86_400)
+    .saturating_add(hours.saturating_mul(3_600))
+    .saturating_add(minutes.saturating_mul(60))
+    .saturating_add(seconds)
+}
+
+#[cfg(target_os = "macos")]
+fn is_descendant_of(pid: u32, parents: &HashMap<u32, u32>, root_pid: u32) -> bool {
+  let mut current = pid;
+  for _ in 0..16 {
+    match parents.get(&current).copied() {
+      Some(parent) if parent == root_pid => return true,
+      Some(parent) if parent > 1 && parent != current => current = parent,
+      _ => return false,
+    }
+  }
+  false
+}
+
+/// 把 webview 按创建时间配对到内容进程的启动时间，剩余进程作为「其他后台」返回。
+#[cfg(target_os = "macos")]
+fn assign_webcontent_memory(
+  views: &[AccountWebviewRef],
+  processes: &[WebContentProcess],
+  now_ms_value: u64,
+) -> Vec<WebviewMemory> {
+  /// WebKit 可能提前几百毫秒到几秒预启动内容进程，允许的提前量。
+  const PREWARM_TOLERANCE_MS: i64 = 5_000;
+
+  let mut procs: Vec<(u64, u32, u64)> = processes
+    .iter()
+    .map(|process| {
+      (
+        now_ms_value.saturating_sub(process.started_ago_secs.saturating_mul(1000)),
+        process.pid,
+        process.rss_bytes,
+      )
+    })
+    .collect();
+  procs.sort_by_key(|(start_ms, pid, _)| (*start_ms, *pid));
+
+  let mut used = vec![false; procs.len()];
+  let mut assigned: Vec<Option<usize>> = vec![None; views.len()];
+
+  for (view_index, view) in views.iter().enumerate() {
+    let mut best: Option<(i64, usize)> = None;
+    for (proc_index, (start_ms, _, _)) in procs.iter().enumerate() {
+      if used[proc_index] {
+        continue;
+      }
+      let delta = *start_ms as i64 - view.created_ms as i64;
+      if delta < -PREWARM_TOLERANCE_MS {
+        continue;
+      }
+      let distance = delta.abs();
+      if best.map_or(true, |(best_distance, _)| distance < best_distance) {
+        best = Some((distance, proc_index));
+      }
+    }
+    if let Some((_, proc_index)) = best {
+      used[proc_index] = true;
+      assigned[view_index] = Some(proc_index);
+    }
+  }
+
+  // 时间基准全部对不上时（例如 etime 精度异常），退回纯启动顺序配对。
+  if !views.is_empty() && assigned.iter().all(|slot| slot.is_none()) {
+    for (index, slot) in assigned.iter_mut().enumerate() {
+      if index < procs.len() {
+        *slot = Some(index);
+        used[index] = true;
+      }
+    }
+  }
+
+  let mut memory = Vec::with_capacity(procs.len());
+  for (view, slot) in views.iter().zip(assigned.iter()) {
+    let Some(proc_index) = *slot else { continue };
+    memory.push(WebviewMemory {
+      label: view.label.clone(),
+      rss_bytes: procs[proc_index].2,
+      provider_id: Some(view.provider_id.clone()),
+      uuid: Some(view.uuid.clone()),
+    });
+  }
+  for (proc_index, (_, pid, rss_bytes)) in procs.iter().enumerate() {
+    if !used[proc_index] {
+      memory.push(WebviewMemory {
+        label: format!("webkit-other-{pid}"),
+        rss_bytes: *rss_bytes,
+        provider_id: None,
+        uuid: None,
+      });
+    }
+  }
+  memory
+}
+
 #[cfg(test)]
 mod tests {
   use super::*;
   use crate::storage::save_store_atomic;
+
+  #[cfg(target_os = "macos")]
+  #[test]
+  fn parse_etime_secs_handles_all_ps_formats() {
+    assert_eq!(parse_etime_secs("45"), 45, "纯秒");
+    assert_eq!(parse_etime_secs("12:34"), 12 * 60 + 34, "分:秒");
+    assert_eq!(parse_etime_secs("01:02:03"), 3723, "时:分:秒");
+    assert_eq!(parse_etime_secs("2-03:04:05"), 2 * 86_400 + 3 * 3_600 + 4 * 60 + 5, "天-时:分:秒");
+    assert_eq!(parse_etime_secs(""), 0, "空串不能 panic");
+    assert_eq!(parse_etime_secs("abc"), 0, "非法串不能 panic");
+  }
+
+  #[cfg(target_os = "macos")]
+  #[test]
+  fn collect_app_webcontent_processes_keeps_only_own_descendants() {
+    // 进程树：1000(本 App) → 1001 → 1002(WebContent，孙进程)；4242(别的 App) → 4243(WebContent)
+    let ps = "\
+1000     1  51200   05:00 /Applications/user.app/Contents/MacOS/multi-agent-account-manager
+1001  1000  10240   04:58 /usr/libexec/xpcproxy
+1002  1001 307200   04:30 /System/Library/Frameworks/WebKit.framework/WebContent
+4242     1  51200   09:00 /Applications/Other.app/Contents/MacOS/Other
+4243  4242 204800   08:50 /System/Library/Frameworks/WebKit.framework/WebContent
+";
+    let collected = collect_app_webcontent_processes(ps, 1000);
+    assert_eq!(collected.len(), 1, "只能收本 App 的 WebContent");
+    assert_eq!(collected[0].pid, 1002);
+    assert_eq!(collected[0].rss_bytes, 307_200 * 1024);
+    assert_eq!(collected[0].started_ago_secs, 4 * 60 + 30);
+  }
+
+  #[cfg(target_os = "macos")]
+  #[test]
+  fn assign_webcontent_memory_pairs_by_start_time_and_reports_leftovers() {
+    let now = 1_000_000_000u64;
+    let views = vec![
+      AccountWebviewRef {
+        instance_id: 1,
+        created_ms: now - 200_000,
+        label: "account-1".to_string(),
+        provider_id: "muse".to_string(),
+        uuid: "uuid-a".to_string(),
+      },
+      AccountWebviewRef {
+        instance_id: 2,
+        created_ms: now - 100_000,
+        label: "account-2".to_string(),
+        provider_id: "muse".to_string(),
+        uuid: "uuid-b".to_string(),
+      },
+    ];
+    let processes = vec![
+      // 更早启动：应配给 view 1（uuid-a）
+      WebContentProcess {
+        pid: 10,
+        rss_bytes: 100 * 1024 * 1024,
+        started_ago_secs: 200,
+      },
+      // 更近启动：应配给 view 2（uuid-b）
+      WebContentProcess {
+        pid: 11,
+        rss_bytes: 300 * 1024 * 1024,
+        started_ago_secs: 100,
+      },
+      // 多余的站点隔离进程：无法归因，必须作为「其他后台」出现
+      WebContentProcess {
+        pid: 12,
+        rss_bytes: 40 * 1024 * 1024,
+        started_ago_secs: 150,
+      },
+    ];
+
+    let result = assign_webcontent_memory(&views, &processes, now);
+    let by_uuid = |uuid: &str| {
+      result
+        .iter()
+        .find(|item| item.uuid.as_deref() == Some(uuid))
+        .map(|item| item.rss_bytes)
+    };
+    assert_eq!(by_uuid("uuid-a"), Some(100 * 1024 * 1024));
+    assert_eq!(by_uuid("uuid-b"), Some(300 * 1024 * 1024));
+
+    let leftovers: Vec<_> = result.iter().filter(|item| item.uuid.is_none()).collect();
+    assert_eq!(leftovers.len(), 1, "未归因进程必须单独返回");
+    assert_eq!(leftovers[0].rss_bytes, 40 * 1024 * 1024);
+    assert!(leftovers[0].label.contains("12"), "占位 label 里带 pid");
+  }
 
   fn make_test_account(provider_id: ProviderId, uuid: &str, alias: &str) -> AccountRecord {
     AccountRecord {
@@ -34367,6 +34990,7 @@ mod tests {
       WarmDesktopEntry {
         account_key: k1.clone(),
         view_instance_id: vid,
+        created_ms: now_ms(),
         webview_label: "wv-err-test".to_string(),
         popup_label: None,
         paint_ready: true,
@@ -34507,6 +35131,7 @@ mod tests {
       WarmDesktopEntry {
         account_key: key.clone(),
         view_instance_id: vid,
+        created_ms: now_ms(),
         webview_label: "wv-soft-test".to_string(),
         popup_label: None,
         paint_ready: true,
@@ -34716,6 +35341,7 @@ mod tests {
       WarmDesktopEntry {
         account_key: key.clone(),
         view_instance_id: vid,
+        created_ms: now_ms(),
         webview_label: "wv-pingpong".to_string(),
         popup_label: None,
         paint_ready: true,

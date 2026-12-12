@@ -503,8 +503,29 @@ function readDesktopDefaultModel(dshHome) {
   return { provider: 'deepseek-account', model: 'deepseek-flash' };
 }
 
+/**
+ * Providers that can actually answer inside the bare `headless` profile.
+ *
+ * Connector providers (e.g. `workbuddy`) only exist as plugins in the desktop
+ * profile, so reusing the desktop default verbatim inside `headless` yields
+ * `NO_ADAPTER`. Only local account providers are safe to inherit; anything else
+ * falls back to the on-disk DeepSeek account credential.
+ */
+const HEADLESS_SAFE_PROVIDERS = new Set(['deepseek-account', 'deepseek-official']);
+
+export function resolveHeadlessModel(dshHome) {
+  const envProvider = (process.env.DSH_BRIDGE_PROVIDER || '').trim();
+  const envModel = (process.env.DSH_BRIDGE_MODEL || '').trim();
+  if (envProvider) {
+    return { provider: envProvider, model: envModel || 'deepseek-flash' };
+  }
+  const desktop = readDesktopDefaultModel(dshHome);
+  if (HEADLESS_SAFE_PROVIDERS.has(desktop.provider)) return desktop;
+  return { provider: 'deepseek-account', model: 'deepseek-flash' };
+}
+
 function writeTempCredentialPatch(dshHome) {
-  const { provider, model } = readDesktopDefaultModel(dshHome);
+  const { provider, model } = resolveHeadlessModel(dshHome);
   const patchFile = path.join(os.tmpdir(), `dsh-bridge-patch-${crypto.randomUUID()}.yml`);
   const content = [
     '- id: credentials',
@@ -525,9 +546,14 @@ function writeTempCredentialPatch(dshHome) {
 
 /**
  * Execute a one-shot headless turn via `dsh --profile <headless-profile> "<prompt>"`.
- * If the headless profile has no `DEEPSEEK_API_KEY` configured and fails with
- * `MISSING_CREDENTIAL`, retries once with a temporary `--patch` enabling the
- * local DeepSeek account credentials store.
+ *
+ * The bundled `headless` profile disables the credential / authorization /
+ * account-platform entries and defaults to an API-key route, so a bare run
+ * fails with `MISSING_CREDENTIAL`, `ACCOUNT_SIGN_IN_REQUIRED`, or — when the
+ * inherited default provider is a connector that only exists in the desktop
+ * profile — `NO_ADAPTER`. On any of those, retry once with a temporary
+ * `--patch` that re-enables the local credential store and pins a provider the
+ * headless profile can actually serve.
  */
 export async function runTurn({ profile: profileInput = 'web', prompt, timeoutMs = DEFAULT_TURN_TIMEOUT_MS }) {
   let profile;
@@ -560,11 +586,16 @@ export async function runTurn({ profile: profileInput = 'web', prompt, timeoutMs
   );
 
   // Bundled headless disables stored credentials by default; fall back to local account store if needed.
+  const NEEDS_CREDENTIAL_PATCH = [
+    'MISSING_CREDENTIAL',
+    'ACCOUNT_SIGN_IN_REQUIRED',
+    'NO_ADAPTER',
+  ];
   if (
     res.exitCode !== 0 &&
     !res.timedOut &&
     !envNonEmpty('DEEPSEEK_API_KEY') &&
-    res.stderr.includes('MISSING_CREDENTIAL')
+    NEEDS_CREDENTIAL_PATCH.some((marker) => res.stderr.includes(marker))
   ) {
     const patchFile = writeTempCredentialPatch(runtime.dshHome);
     try {

@@ -57,3 +57,17 @@ curl -s 'http://127.0.0.1:7717/plugins?profile=web'
 - **HTTP 日志和启动错误**：启动桥接的那个终端的 stderr
 - **MCP 日志**：客户端的 MCP 输出/日志文件；stdout 只有协议帧
 - **常见报错**：端口占用 `listen EADDRINUSE`；找不到运行时看 `/health` 的 `problems`；插件被拒看 `engines.dsh` 与 `allow-version`
+
+## 5. 拆分并行：fanout
+
+把一个任务清单拆给多个独立 agent 并行做，再机械合并成一份报告（这一步不需要理解，低配模型也能跑）：
+
+```sh
+node scripts/dsh-bridge/fanout.mjs --tasks design/fanout-tasks.json --dry-run   # 先看会发什么
+node scripts/dsh-bridge/fanout.mjs --tasks design/fanout-tasks.json --concurrency 2
+```
+
+产物落在 `.dsh-fanout/<runId>/`：每个任务一份 `.json` + `.md`，外加 `report.md` 汇总。
+
+**重要**：任务清单里若有两个任务要改同一个文件（比如都动 `src/main.ts`），不要并发跑，
+用 `--only t3` 一个一个来，或者把 `--concurrency` 设成 1。fanout 不会自动加锁。

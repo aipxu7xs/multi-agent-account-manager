@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-webview-memory-usage"
+description = "Enables the webview_memory_usage command without any pre-configured scope."
+commands.allow = ["webview_memory_usage"]
+
+[[permission]]
+identifier = "deny-webview-memory-usage"
+description = "Denies the webview_memory_usage command without any pre-configured scope."
+commands.deny = ["webview_memory_usage"]

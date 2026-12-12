@@ -8,7 +8,8 @@
     "build": "tsc && vite build",
     "preview": "vite preview",
     "tauri": "tauri",
-    "test:bridge": "node scripts/dsh-bridge/test.mjs"
+    "test:bridge": "node scripts/dsh-bridge/test.mjs",
+    "fanout": "node scripts/dsh-bridge/fanout.mjs"
   },
   "dependencies": {
     "@tauri-apps/api": "2.12.5",

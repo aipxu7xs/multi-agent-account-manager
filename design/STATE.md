@@ -98,6 +98,29 @@
 
 **合并方式**：每项任务完成后，按下节「构建与验收」跑一遍即可，不需要人来判断合并。
 
+### 派发方式：本地 agent 桥
+
+不用把整个仓库塞进一个会话。桥起来之后可以按任务派给独立进程、独立上下文的 agent：
+
+```bash
+# 1) 起桥（本机已在 7717 常驻）
+node scripts/dsh-bridge/bridge.mjs --mode http --port 7717
+
+# 2) 单个任务
+curl -s -X POST http://127.0.0.1:7717/turn -H 'Content-Type: application/json' \
+  -d '{"profile":"web","prompt":"<任务正文>","timeoutMs":900000}'
+
+# 3) 批量派发 + 机械合并（推荐）
+node scripts/dsh-bridge/fanout.mjs --tasks design/fanout-tasks.json --concurrency 2
+# 产物：.dsh-fanout/<runId>/{<id>.json,<id>.md} + report.md
+```
+
+**并发限制**：`fanout.mjs` 不会给文件加锁。两个任务都要改 `src/main.ts` 时必须串行
+（`--concurrency 1` 或 `--only t3` 逐个跑），否则会互相覆盖。
+
+**构建锁**：`cargo` 同一时刻只能一个进程占 target 目录，所以并行任务里各自跑
+`cargo check` 会互相排队，不影响正确性但会变慢。
+
 ---
 
 ## 六、构建与验收（机械步骤）

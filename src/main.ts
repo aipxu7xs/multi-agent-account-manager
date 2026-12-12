@@ -2070,6 +2070,17 @@ let groupTargetPopoverOpen = false;
 const desktopCollapsedGroups = new Set<string>(loadStringSetStorage(DESKTOP_COLLAPSED_GROUPS_KEY));
 const desktopPinnedIds = new Set<string>(loadStringSetStorage(DESKTOP_PINNED_IDS_KEY));
 
+/** 桌面左侧导航切页的唯一入口（侧栏按钮与命令面板共用） */
+function selectDesktopTab(next: DesktopTab): void {
+  if (desktopTab === next) return;
+  desktopTab = next;
+  desktopQuickMenuOpen = false;
+  if (next !== "plugins" && dshWebStageOpen) void closeDshWebStage();
+  syncDesktopStageVisibility();
+  if (next === "plugins" && !dshPluginsLoaded) void refreshDshPlugins();
+  if (next === "plugins") ensureDshWebStatusLoaded();
+}
+
 function canShowDesktopDrawer(): boolean {
   return desktopDrawerOpen && window.innerWidth - getDesktopLeftPaneWidth() >= 620;
 }
@@ -2764,6 +2775,13 @@ function bindStatusbarProxies(): void {
       return;
     }
 
+    const cmdkBtn = target?.closest<HTMLElement>("[data-cmdk-open]");
+    if (cmdkBtn) {
+      event.preventDefault();
+      toggleCommandPalette();
+      return;
+    }
+
     const viewBtn = target?.closest<HTMLElement>("[data-dsh-view]");
     if (viewBtn) {
       event.preventDefault();
@@ -2867,6 +2885,7 @@ function renderDesktopWindowBrand(): string {
   return `
     <div class="wx-window-brand">
       <span class="wx-wb-name" data-wx-drag="1">user</span>
+      <button class="wx-wb-cmdk" type="button" data-cmdk-open="1" title="${tHtml("命令面板（{0}）", commandPaletteShortcutLabel())}" aria-label="${tHtml("命令面板")}">${escapeHtml(commandPaletteShortcutLabel())}</button>
       <button class="wx-wb-btn" type="button" data-sb-proxy="settings-btn" title="${tHtml("托盘常驻与全局快捷键设置")}">${ICON_SETTINGS}</button>
     </div>
   `;
@@ -2886,6 +2905,7 @@ function renderDesktopStatusbar(state: ManagerSnapshot): string {
       <span class="wx-sb-chip" title="${tHtml("已登录账号数量")}">${tHtml("账号")} <b>${accountCount}</b></span>
       <span class="wx-sb-chip" title="${tHtml("已启用适配器数量")}">${tHtml("适配器")} <b>${adapterCount}</b></span>
       <span class="wx-sb-chip" title="${tHtml("全部会话未读消息")}">${tHtml("未读")} <b class="${unread > 0 ? "is-accent" : ""}">${unread}</b></span>
+      <span class="wx-sb-chip wx-sb-mem" data-mem-other-chip ${memorySampleAt > 0 ? "" : "hidden"} title="${tHtml("估算值：未归因到账号的 WebContent 进程 RSS 之和，每 30 秒刷新")}">${tHtml("其他后台")} <b data-mem-other>${formatBytes(backgroundMemoryBytes)}</b><span class="wx-sb-est">${tHtml("估算")}</span></span>
       <span class="wx-sb-gap"></span>
       <button class="wx-sb-btn" type="button" data-sb-proxy="theme-toggle-btn" title="${tHtml("外观主题：{0}（点击切换）", themeLabel(themeMode))}">${themeIcon(themeMode)}</button>
       <button class="wx-sb-btn" type="button" data-sb-proxy="settings-btn" title="${tHtml("托盘常驻与全局快捷键设置")}">${ICON_SETTINGS}</button>
@@ -3476,6 +3496,7 @@ function renderDesktopContactsTab(
                                 <div class="wx-contact-meta">
                                   <div class="wx-contact-name-row">
                                     <span class="wx-contact-name">${escapeHtml(localizeAccountAlias(acc.alias))}</span>
+                                    ${renderAccountMemoryTag(acc)}
                                   </div>
                                   <div class="wx-contact-sub ${presence.state === "limited" ? "limited" : isAlertSub ? "warn" : ""}">${escapeHtml(subParts.join(" · ") || t("点击打开会话"))}</div>
                                   ${renderSidebarQuotaStrip(acc, sidebarQuota)}
@@ -5970,6 +5991,88 @@ function formatBytes(bytes: number): string {
     idx += 1;
   }
   return idx === 0 ? `${Math.round(val)} B` : `${val.toFixed(1)} ${units[idx]}`;
+}
+
+/**
+ * 账号级内存（估算）：后端用 `ps` 采样 WebContent 进程 RSS，再按 webview 启动顺序归因。
+ * 前端只做展示，不参与计算，也不直接访问本地 HTTP。
+ */
+type WebviewMemoryEntry = {
+  label: string;
+  rssBytes: number;
+  providerId?: string;
+  uuid?: string;
+};
+
+const MEMORY_POLL_INTERVAL_MS = 30_000;
+
+const accountMemoryByKey = new Map<string, number>();
+let backgroundMemoryBytes = 0;
+let memorySampleAt = 0;
+let memoryPollBusy = false;
+let memoryPollTimer: number | null = null;
+
+function accountMemoryKey(providerId: string, uuid: string): string {
+  return `${providerId}:${uuid}`;
+}
+
+function accountMemoryBytes(acc: Pick<AccountRecord, "providerId" | "uuid">): number {
+  return accountMemoryByKey.get(accountMemoryKey(acc.providerId, acc.uuid)) ?? 0;
+}
+
+function renderAccountMemoryTag(acc: Pick<AccountRecord, "providerId" | "uuid">): string {
+  const bytes = accountMemoryBytes(acc);
+  const key = escapeHtml(accountMemoryKey(acc.providerId, acc.uuid));
+  const text = bytes > 0 ? `≈${formatBytes(bytes)}` : "";
+  return `<span class="wx-contact-mem${bytes > 0 ? "" : " is-empty"}" data-mem-key="${key}" title="${tHtml("估算值：该账号 WebContent 进程 RSS（每 30 秒刷新）")}">${text}</span>`;
+}
+
+function patchAccountMemoryDom(): void {
+  document.querySelectorAll<HTMLElement>("[data-mem-key]").forEach((el) => {
+    const bytes = accountMemoryByKey.get(el.dataset.memKey ?? "") ?? 0;
+    el.textContent = bytes > 0 ? `≈${formatBytes(bytes)}` : "";
+    el.classList.toggle("is-empty", bytes <= 0);
+  });
+  document.querySelectorAll<HTMLElement>("[data-mem-other]").forEach((el) => {
+    el.textContent = formatBytes(backgroundMemoryBytes);
+  });
+  document.querySelectorAll<HTMLElement>("[data-mem-other-chip]").forEach((el) => {
+    el.hidden = memorySampleAt <= 0;
+  });
+}
+
+async function refreshAccountMemory(): Promise<void> {
+  if (memoryPollBusy || document.visibilityState === "hidden") return;
+  memoryPollBusy = true;
+  try {
+    const entries = await invoke<WebviewMemoryEntry[]>("webview_memory_usage");
+    accountMemoryByKey.clear();
+    let background = 0;
+    for (const entry of entries) {
+      const rssBytes = Number(entry.rssBytes) || 0;
+      if (entry.providerId && entry.uuid) {
+        const key = accountMemoryKey(entry.providerId, entry.uuid);
+        accountMemoryByKey.set(key, (accountMemoryByKey.get(key) ?? 0) + rssBytes);
+      } else {
+        background += rssBytes;
+      }
+    }
+    backgroundMemoryBytes = background;
+    memorySampleAt = Date.now();
+    patchAccountMemoryDom();
+  } catch {
+    // 采样失败时保留上一次结果，不打扰用户。
+  } finally {
+    memoryPollBusy = false;
+  }
+}
+
+function startAccountMemoryPolling(): void {
+  if (memoryPollTimer !== null) return;
+  void refreshAccountMemory();
+  memoryPollTimer = window.setInterval(() => {
+    void refreshAccountMemory();
+  }, MEMORY_POLL_INTERVAL_MS);
 }
 
 function formatProgressSummary(evt: UpdateProgressEvent): string {
@@ -12650,12 +12753,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
     btn.addEventListener("click", () => {
       const next = btn.dataset.desktopTab as DesktopTab | undefined;
       if (!next || desktopTab === next) return;
-      desktopTab = next;
-      desktopQuickMenuOpen = false;
-      if (next !== "plugins" && dshWebStageOpen) void closeDshWebStage();
-      syncDesktopStageVisibility();
-      if (next === "plugins" && !dshPluginsLoaded) void refreshDshPlugins();
-      if (next === "plugins") ensureDshWebStatusLoaded();
+      selectDesktopTab(next);
       rerenderPreservingScroll();
     });
   });
@@ -19539,6 +19637,7 @@ async function bootstrap(): Promise<void> {
       }
       return;
     }
+    const prevActive = prevSnapshot?.activeAccount ?? null;
     saveScrollPosition();
     snapshot = nextSnapshot;
     syncAndroidDocumentZoom(clampUiZoomPercent(snapshot.settings.uiZoomPercent));
@@ -19548,6 +19647,17 @@ async function bootstrap(): Promise<void> {
     }
     render();
     restoreScrollPosition();
+    const nextActive = snapshot.activeAccount ?? null;
+    if (
+      !isMobilePlatform(snapshot.platform) &&
+      (prevActive?.providerId !== nextActive?.providerId || prevActive?.uuid !== nextActive?.uuid)
+    ) {
+      // 切号后 WebContent 进程还在爬升，先刷新一次、稍后再补一次估算值。
+      void refreshAccountMemory();
+      window.setTimeout(() => {
+        void refreshAccountMemory();
+      }, 8_000);
+    }
   });
 
   await listen<DownloadNoticeEvent>("download-event", (event) => {
@@ -19889,6 +19999,9 @@ async function bootstrap(): Promise<void> {
   window.addEventListener("resize", handleDesktopLayoutChange);
   window.visualViewport?.addEventListener("resize", handleDesktopLayoutChange);
   void refreshProxyHealth(snapshot.selectedProviderId);
+  if (!isMobilePlatform(snapshot.platform)) {
+    startAccountMemoryPolling();
+  }
   setTimeout(() => {
     void runCheckForUpdates(true);
   }, 3000);
@@ -19944,6 +20057,9 @@ async function bootstrap(): Promise<void> {
     if (document.visibilityState === "visible") {
       if (clearUnreadForActiveSelection(snapshot)) {
         rerenderPreservingScroll();
+      }
+      if (snapshot && !isMobilePlatform(snapshot.platform)) {
+        void refreshAccountMemory();
       }
       void maybeAutoCheckForUpdates();
     }
@@ -20568,8 +20684,447 @@ function bindImChannelEvents(): void {
   });
 }
 
+/* ------------------------------------------------------------------
+   命令面板（Cmd/Ctrl+K）
+   只做前端：DSL 为「账号 + 动作」两段，不做任何本地 HTTP 请求。
+    DOM 挂在 body 上，独立于 #app 的整树重渲染，输入焦点不会被刷掉。
+   ------------------------------------------------------------------ */
+type CommandPaletteItem = {
+  id: string;
+  group: "account" | "action";
+  title: string;
+  subtitle: string;
+  searchText: string;
+  run: () => void | Promise<void>;
+};
+
+const COMMAND_PALETTE_RESULT_LIMIT = 8;
+
+let commandPaletteOpen = false;
+let commandPaletteQuery = "";
+let commandPaletteActiveIndex = 0;
+let commandPaletteVisibleItems: CommandPaletteItem[] = [];
+let commandPaletteRoot: HTMLElement | null = null;
+let commandPaletteReturnFocus: HTMLElement | null = null;
+
+function commandPaletteShortcutLabel(): string {
+  return snapshot?.platform === "macos" ? "⌘K" : "Ctrl K";
+}
+
+function commandPaletteMatchScore(haystack: string, query: string): number | null {
+  const needle = query.trim().toLowerCase();
+  if (!needle) return 0;
+  const hay = haystack.toLowerCase();
+  const direct = hay.indexOf(needle);
+  if (direct >= 0) return 1000 - Math.min(direct, 500);
+  let pos = 0;
+  let score = 0;
+  let streak = 0;
+  for (const ch of needle) {
+    if (ch === " ") continue;
+    const found = hay.indexOf(ch, pos);
+    if (found < 0) return null;
+    streak = found === pos ? streak + 2 : 0;
+    score += 40 + streak;
+    pos = found + 1;
+  }
+  return score;
+}
+
+async function activateCommandPaletteAccount(
+  pid: ProviderId,
+  uuid: string,
+  isExternalAgent: boolean
+): Promise<void> {
+  const state = snapshot;
+  if (!state) return;
+  clearUnreadForTarget(unreadKeyForAccount(pid, uuid));
+  directTopicsOpen = false;
+  cueStageError = "";
+  viewMode = "provider";
+  if (!isMobilePlatform(state.platform)) {
+    // 面板可能在插件页/笔记本页被唤起，切号后要落回会话列表才看得到结果。
+    selectDesktopTab("chats");
+  }
+  const alreadyWarm = state.warmAccounts.some((k) => k.providerId === pid && k.uuid === uuid);
+  const nativeDirect =
+    isExternalAgent || usesNativeDirectStage(state.accounts.find((a) => a.providerId === pid && a.uuid === uuid));
+  const ok = await callCommand(
+    "switch_account",
+    { providerId: pid, uuid },
+    alreadyWarm || nativeDirect ? null : { providerId: pid, uuid }
+  );
+  if (ok && isMobilePlatform(state.platform)) {
+    const refreshed = snapshot?.accounts.find((a) => a.providerId === pid && a.uuid === uuid);
+    if (isExternalAgent || usesNativeDirectStage(refreshed)) {
+      await setModal({ kind: "cue-auth", providerId: pid, uuid });
+    }
+  }
+}
+
+function buildCommandPaletteItems(): CommandPaletteItem[] {
+  const state = snapshot;
+  if (!state) return [];
+  const providerMap = new Map(state.providers.map((p) => [p.id, p]));
+  const items: CommandPaletteItem[] = [];
+
+  if (state.conflicts.length === 0) {
+    const accounts = [...state.accounts]
+      .filter((acc) => {
+        const prov = providerMap.get(acc.providerId);
+        return Boolean(prov?.enabled);
+      })
+      .sort((a, b) => {
+        const aPinned = desktopPinnedIds.has(`acc:${a.providerId}:${a.uuid}`) ? 0 : 1;
+        const bPinned = desktopPinnedIds.has(`acc:${b.providerId}:${b.uuid}`) ? 0 : 1;
+        if (aPinned !== bPinned) return aPinned - bPinned;
+        return b.createdAtMs - a.createdAtMs;
+      });
+
+    for (const acc of accounts) {
+      const prov = providerMap.get(acc.providerId);
+      if (!prov) continue;
+      const alias = localizeAccountAlias(acc.alias);
+      const providerLabel = localizeProviderShortName(prov) || localizeProviderName(prov);
+      const pinned = desktopPinnedIds.has(`acc:${acc.providerId}:${acc.uuid}`);
+      items.push({
+        id: `acc:${acc.providerId}:${acc.uuid}`,
+        group: "account",
+        title: alias,
+        subtitle: pinned ? `${providerLabel} · ${t("已置顶")}` : providerLabel,
+        searchText: `${alias} ${prov.name} ${prov.shortName} ${acc.proxyUrl ?? ""}`,
+        run: () => activateCommandPaletteAccount(acc.providerId, acc.uuid, false),
+      });
+    }
+  }
+
+  for (const ext of state.externalAgents ?? []) {
+    const pid: ProviderId = ext.kind === "openai_api" ? "api" : "cli";
+    const pinned = desktopPinnedIds.has(`ext:${ext.id}`);
+    const kindLabel = ext.kind === "openai_api" ? "API" : t("本地 CLI");
+    const detail = (ext.kind === "openai_api" ? ext.model || ext.baseUrl : ext.command) ?? "";
+    const subtitleParts = [kindLabel];
+    if (detail) subtitleParts.push(detail);
+    if (pinned) subtitleParts.push(t("已置顶"));
+    items.push({
+      id: `ext:${ext.id}`,
+      group: "account",
+      title: ext.name,
+      subtitle: subtitleParts.join(" · "),
+      searchText: `${ext.name} ${ext.model} ${ext.baseUrl} ${ext.command} ${ext.args.join(" ")}`,
+      run: () => activateCommandPaletteAccount(pid, ext.id, true),
+    });
+  }
+
+  items.push({
+    id: "action:new-group",
+    group: "action",
+    title: t("新建群聊"),
+    subtitle: t("群聊"),
+    searchText: `${t("新建群聊")} group chat`,
+    run: async () => {
+      if (snapshot) await openCreateGroupModal(snapshot);
+    },
+  });
+
+  items.push({
+    id: "action:market",
+    group: "action",
+    title: t("插件市场"),
+    subtitle: "DSH",
+    searchText: `${t("插件市场")} plugin market dsh`,
+    run: () => {
+      if (!snapshot) return;
+      if (!isMobilePlatform(snapshot.platform)) selectDesktopTab("plugins");
+      pluginMarketView = "market";
+      void ensurePluginMarketReady();
+      rerenderPreservingScroll();
+    },
+  });
+
+  items.push({
+    id: "action:dsh-web",
+    group: "action",
+    title: t("打开 DSH Web UI"),
+    subtitle: "DSH Web",
+    searchText: `${t("打开 DSH Web UI")} dsh web ui`,
+    run: () => openDshWeb(),
+  });
+
+  items.push({
+    id: "action:theme",
+    group: "action",
+    title: t("切换主题"),
+    subtitle: themeLabel(themeMode),
+    searchText: `${t("切换主题")} theme ${themeLabel(themeMode)}`,
+    run: () => cycleThemeMode(),
+  });
+
+  return items;
+}
+
+function filterCommandPaletteItems(
+  items: CommandPaletteItem[],
+  query: string
+): CommandPaletteItem[] {
+  const q = query.trim();
+  if (!q) {
+    return [
+      ...items.filter((item) => item.group === "account").slice(0, COMMAND_PALETTE_RESULT_LIMIT),
+      ...items.filter((item) => item.group === "action"),
+    ];
+  }
+  const scored: { item: CommandPaletteItem; score: number }[] = [];
+  for (const item of items) {
+    const score = commandPaletteMatchScore(item.searchText, q);
+    if (score === null) continue;
+    scored.push({ item, score });
+  }
+  scored.sort((a, b) => b.score - a.score);
+  const picked = scored.slice(0, COMMAND_PALETTE_RESULT_LIMIT).map((entry) => entry.item);
+  return [
+    ...picked.filter((item) => item.group === "account"),
+    ...picked.filter((item) => item.group === "action"),
+  ];
+}
+
+function syncCommandPaletteActiveItem(): void {
+  const root = commandPaletteRoot;
+  if (!root) return;
+  const input = root.querySelector<HTMLInputElement>(".cmd-palette-input");
+  const rows = root.querySelectorAll<HTMLElement>("[data-cmdk-index]");
+  rows.forEach((row) => {
+    const active = Number(row.dataset.cmdkIndex ?? "-1") === commandPaletteActiveIndex;
+    row.classList.toggle("is-active", active);
+    row.setAttribute("aria-selected", active ? "true" : "false");
+    if (active) {
+      input?.setAttribute("aria-activedescendant", row.id);
+      row.scrollIntoView({ block: "nearest" });
+    }
+  });
+  if (rows.length === 0) input?.removeAttribute("aria-activedescendant");
+}
+
+function renderCommandPaletteList(): void {
+  const root = commandPaletteRoot;
+  if (!root) return;
+  const list = root.querySelector<HTMLElement>("#cmd-palette-list");
+  if (!list) return;
+  const items = filterCommandPaletteItems(buildCommandPaletteItems(), commandPaletteQuery);
+  commandPaletteVisibleItems = items;
+  if (commandPaletteActiveIndex > items.length - 1) {
+    commandPaletteActiveIndex = Math.max(0, items.length - 1);
+  }
+  if (items.length === 0) {
+    list.innerHTML = `<div class="cmd-palette-empty">${tHtml("没有匹配的命令")}</div>`;
+    syncCommandPaletteActiveItem();
+    return;
+  }
+  let html = "";
+  let lastGroup: CommandPaletteItem["group"] | null = null;
+  items.forEach((item, index) => {
+    if (item.group !== lastGroup) {
+      lastGroup = item.group;
+      html += `<div class="cmd-palette-group-head" role="presentation">${tHtml(item.group === "account" ? "账号" : "操作")}</div>`;
+    }
+    html += `
+      <button class="cmd-palette-item" id="cmd-palette-item-${index}" data-cmdk-index="${index}" role="option" aria-selected="false" type="button">
+        <span class="cmd-palette-item-main">
+          <span class="cmd-palette-item-title">${escapeHtml(item.title)}</span>
+          ${item.subtitle ? `<span class="cmd-palette-item-sub">${escapeHtml(item.subtitle)}</span>` : ""}
+        </span>
+        <span class="cmd-palette-item-hint" aria-hidden="true">↵</span>
+      </button>
+    `;
+  });
+  list.innerHTML = html;
+  list.scrollTop = 0;
+  syncCommandPaletteActiveItem();
+}
+
+function ensureCommandPaletteRoot(): HTMLElement {
+  if (commandPaletteRoot && commandPaletteRoot.isConnected) return commandPaletteRoot;
+  const root = document.createElement("div");
+  root.className = "cmd-palette";
+  root.hidden = true;
+  root.setAttribute("role", "dialog");
+  root.setAttribute("aria-modal", "true");
+  root.setAttribute("aria-label", t("命令面板"));
+  root.innerHTML = `
+    <div class="cmd-palette-backdrop" data-cmdk-close="1"></div>
+    <div class="cmd-palette-card">
+      <div class="cmd-palette-search">
+        <span class="cmd-palette-search-icon" aria-hidden="true">${ICON_SEARCH}</span>
+        <input
+          class="cmd-palette-input"
+          id="cmd-palette-input"
+          type="text"
+          role="combobox"
+          aria-expanded="true"
+          aria-controls="cmd-palette-list"
+          aria-autocomplete="list"
+          autocomplete="off"
+          spellcheck="false"
+          placeholder="${tHtml("输入命令或搜索账号...")}"
+          aria-label="${tHtml("命令面板")}"
+        />
+        <button class="cmd-palette-esc" type="button" data-cmdk-close="1" aria-label="${tHtml("关闭命令面板")}">Esc</button>
+      </div>
+      <div class="cmd-palette-list" id="cmd-palette-list" role="listbox" aria-label="${tHtml("命令与账号")}"></div>
+      <div class="cmd-palette-foot">
+        <span><kbd>↑</kbd><kbd>↓</kbd> ${tHtml("选择")}</span>
+        <span><kbd>↵</kbd> ${tHtml("执行")}</span>
+        <span><kbd>Esc</kbd> ${tHtml("关闭")}</span>
+      </div>
+    </div>
+  `;
+  document.body.appendChild(root);
+  root.addEventListener("mousedown", (ev) => {
+    const target = ev.target as HTMLElement | null;
+    if (!target?.closest("[data-cmdk-close]")) return;
+    // 只阻止焦点被 backdrop 抢走；真正的关闭放在 click，避免 mousedown 就隐藏后
+    // mouseup 落到下层界面触发误操作。
+    ev.preventDefault();
+  });
+  root.addEventListener("click", (ev) => {
+    const target = ev.target as HTMLElement | null;
+    if (target?.closest("[data-cmdk-close]")) {
+      closeCommandPalette();
+      return;
+    }
+    const row = target?.closest<HTMLElement>("[data-cmdk-index]");
+    if (!row) return;
+    const item = commandPaletteVisibleItems[Number(row.dataset.cmdkIndex ?? "-1")];
+    if (item) void runCommandPaletteItem(item);
+  });
+  root.addEventListener("mouseover", (ev) => {
+    const row = (ev.target as HTMLElement | null)?.closest<HTMLElement>("[data-cmdk-index]");
+    if (!row) return;
+    const index = Number(row.dataset.cmdkIndex ?? "-1");
+    if (index < 0 || index === commandPaletteActiveIndex) return;
+    commandPaletteActiveIndex = index;
+    syncCommandPaletteActiveItem();
+  });
+  root.addEventListener("input", (ev) => {
+    const target = ev.target;
+    if (!(target instanceof HTMLInputElement) || !target.classList.contains("cmd-palette-input")) return;
+    commandPaletteQuery = target.value;
+    commandPaletteActiveIndex = 0;
+    renderCommandPaletteList();
+  });
+  root.addEventListener("keydown", (ev) => {
+    handleCommandPaletteKeyDown(ev);
+  });
+  commandPaletteRoot = root;
+  return root;
+}
+
+function handleCommandPaletteKeyDown(ev: KeyboardEvent): void {
+  if (!commandPaletteOpen || ev.isComposing) return;
+  if (ev.key === "ArrowDown" || ev.key === "ArrowUp") {
+    ev.preventDefault();
+    ev.stopPropagation();
+    const total = commandPaletteVisibleItems.length;
+    if (total === 0) return;
+    const delta = ev.key === "ArrowDown" ? 1 : -1;
+    commandPaletteActiveIndex = (commandPaletteActiveIndex + delta + total) % total;
+    syncCommandPaletteActiveItem();
+    return;
+  }
+  if (ev.key === "Enter") {
+    ev.preventDefault();
+    ev.stopPropagation();
+    const item = commandPaletteVisibleItems[commandPaletteActiveIndex];
+    if (item) void runCommandPaletteItem(item);
+    return;
+  }
+  if (ev.key === "Escape") {
+    ev.preventDefault();
+    ev.stopPropagation();
+    closeCommandPalette();
+  }
+}
+
+async function runCommandPaletteItem(item: CommandPaletteItem): Promise<void> {
+  closeCommandPalette();
+  try {
+    await item.run();
+  } catch (err) {
+    if (snapshot) {
+      snapshot = { ...snapshot, notice: String(err) };
+      rerenderPreservingScroll();
+    }
+  }
+}
+
+function openCommandPalette(): void {
+  if (commandPaletteOpen) return;
+  // 弹窗中的 Esc / Enter / 方向键有自己的语义，面板只在不遮挡业务弹窗时打开。
+  if (!snapshot || modal.kind !== "none") return;
+  const root = ensureCommandPaletteRoot();
+  commandPaletteReturnFocus =
+    document.activeElement instanceof HTMLElement ? document.activeElement : null;
+  commandPaletteOpen = true;
+  commandPaletteQuery = "";
+  commandPaletteActiveIndex = 0;
+  root.hidden = false;
+  const input = root.querySelector<HTMLInputElement>(".cmd-palette-input");
+  if (input) input.value = "";
+  renderCommandPaletteList();
+  input?.focus({ preventScroll: true });
+}
+
+function closeCommandPalette(): void {
+  if (!commandPaletteOpen) return;
+  commandPaletteOpen = false;
+  commandPaletteQuery = "";
+  commandPaletteActiveIndex = 0;
+  commandPaletteVisibleItems = [];
+  if (commandPaletteRoot) {
+    commandPaletteRoot.hidden = true;
+    commandPaletteRoot.querySelector("#cmd-palette-list")?.replaceChildren();
+  }
+  const restoreTarget = commandPaletteReturnFocus;
+  commandPaletteReturnFocus = null;
+  if (restoreTarget && restoreTarget.isConnected) {
+    restoreTarget.focus({ preventScroll: true });
+  }
+}
+
+function toggleCommandPalette(): void {
+  if (commandPaletteOpen) closeCommandPalette();
+  else openCommandPalette();
+}
+
+// 捕获阶段拦截，保证输入框聚焦时 Cmd/Ctrl+K 也能打开；同时不碰其它既有快捷键。
+function handleCommandPaletteGlobalKeyDown(ev: KeyboardEvent): void {
+  if (ev.repeat) return;
+  const isPaletteCombo =
+    (ev.metaKey || ev.ctrlKey) &&
+    !ev.altKey &&
+    !ev.shiftKey &&
+    (ev.code === "KeyK" || ev.key.toLowerCase() === "k");
+  if (isPaletteCombo) {
+    ev.preventDefault();
+    ev.stopPropagation();
+    toggleCommandPalette();
+    return;
+  }
+  if (commandPaletteOpen && ev.key === "Escape") {
+    ev.preventDefault();
+    ev.stopPropagation();
+    closeCommandPalette();
+  }
+}
+
+window.addEventListener("keydown", handleCommandPaletteGlobalKeyDown, { capture: true });
+
 (window as unknown as { __maamHandleAndroidBack?: () => boolean }).__maamHandleAndroidBack =
   (): boolean => {
+    if (commandPaletteOpen) {
+      closeCommandPalette();
+      return true;
+    }
     if (mobileQuickMenuOpen) {
       mobileQuickMenuOpen = false;
       render();

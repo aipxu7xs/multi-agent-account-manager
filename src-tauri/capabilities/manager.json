@@ -52,6 +52,7 @@
     "allow-clear-cue-direct-chat",
     "allow-set-account-lightweight-chat",
     "allow-prewarm-account",
+    "allow-webview-memory-usage",
     "allow-batch-set-lightweight-chat",
     "allow-send-direct-message",
     "allow-resolve-direct-approval",
