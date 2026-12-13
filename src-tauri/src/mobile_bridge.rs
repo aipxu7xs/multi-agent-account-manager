@@ -1456,6 +1456,7 @@ mod tests {
         pending_approval: None,
         remote_id: None,
         note_actions: Vec::new(),
+        reply_to_id: None,
       }],
       shared_context: "共享上下文-不应外泄".to_string(),
       shared_skills: Vec::new(),
@@ -1464,6 +1465,7 @@ mod tests {
       max_relay_hops: 1,
       commander: None,
       thread_bindings: Vec::new(),
+      cross_member_context: true,
     }];
 
     let state = build_mobile_state(&MobileStateSource {

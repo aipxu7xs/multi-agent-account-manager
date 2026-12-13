@@ -169,6 +169,18 @@
     "allow-plugin-market-categories",
     "allow-show-dsh-web-stage",
     "allow-hide-dsh-web-stage",
-    "allow-set-desktop-split"
+    "allow-set-desktop-split",
+    "allow-fetch-openai-models",
+    "allow-check-desktop-control-permissions",
+    "allow-open-desktop-permission-settings",
+    "allow-update-computer-use-settings",
+    "allow-stop-desktop-control",
+    "allow-resolve-desktop-approval",
+    "allow-get-local-mcp-status",
+    "allow-update-local-mcp-server",
+    "allow-upsert-mcp-server",
+    "allow-delete-mcp-server",
+    "allow-test-mcp-server",
+    "allow-pick-local-attachment-files"
   ]
 }

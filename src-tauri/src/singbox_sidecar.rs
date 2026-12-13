@@ -1050,7 +1050,6 @@ fn is_virtual_tun_iface(name: &str) -> bool {
     "nekoray",
     "v2ray",
     "tap-windows",
-    // 移植自上游 ldjx7 v0.7.0 (cd2d411)
     "meta",
     "verge",
     "flclash",
@@ -1075,7 +1074,6 @@ pub fn parse_macos_bypass_interface(netstat_output: &str) -> Option<String> {
     if *destination == "default" {
       default_routes.push((*gateway, *iface));
     } else if is_virtual_tun_iface(iface) {
-      // 移植自上游 ldjx7 v0.7.0 (cd2d411)
       if destination.starts_with("198.18.") || destination.starts_with("198.18/") {
         has_split_tun_route = true;
       } else if let Some((network, prefix)) = destination.split_once('/') {
@@ -1131,7 +1129,6 @@ pub fn parse_windows_bypass_interface(json_output: &str) -> Option<String> {
     is_virt || is_virtual_tun_iface(name) || is_virtual_tun_iface(desc)
   };
   let first = *items.first()?;
-  // 移植自上游 ldjx7 v0.7.0 (cd2d411)
   let has_prefix_info = items
     .iter()
     .any(|item| item.get("Prefix").and_then(|v| v.as_str()).is_some_and(|s| !s.trim().is_empty()));
@@ -2469,7 +2466,6 @@ default                                 fe80::1%en0                     UGcIg   
       Some("en0".to_string())
     );
 
-    // 移植自上游 ldjx7 v0.7.0 (cd2d411)
     let with_fakeip_route = "\
 Internet:
 Destination        Gateway            Flags               Netif Expire
@@ -2493,7 +2489,6 @@ default            192.168.1.1        UGScIg                en0
       Some("Ethernet".to_string())
     );
 
-    // 移植自上游 ldjx7 v0.7.0 (cd2d411)
     let clash_verge_split = r#"[
       {"Name":"WLAN","Desc":"Intel Wi-Fi 6E","Virtual":false,"Gw":"192.168.1.1","Prefix":"0.0.0.0/0"},
       {"Name":"Meta","Desc":"Meta Virtual Adapter","Virtual":false,"Gw":"0.0.0.0","Prefix":"0.0.0.0/1"},

@@ -4517,7 +4517,6 @@ async fn probe_generate_204(
   let resp = match cold_res {
     Ok(r) => r,
     Err(err) => {
-      // 移植自上游 ldjx7 v0.7.0 (cd2d411)
       let should_fallback = err.is_timeout() || (err.is_connect() && cold_ms >= 300);
       let reason = if err.is_timeout() {
         "连接超时".to_string()
