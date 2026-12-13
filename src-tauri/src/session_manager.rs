@@ -9542,13 +9542,13 @@ impl SessionManager {
     #[cfg(target_os = "macos")]
     {
       drop(locked);
-      let uuid = Uuid::parse_str(&key.uuid).map_err(|_| "账号资料标识无效".to_string())?;
-      let specs =
-        platform::read_macos_cookie_specs_for_hosts(app, uuid, spec.cookie_hosts()).await?;
+      let specs = self
+        .read_macos_cookie_specs_for_account(app, &key, spec.cookie_hosts())
+        .await?;
       if specs.is_empty() {
         return Err("该账号暂无可复制的 Cookie，请先登录".to_string());
       }
-      if let Ok((_, summary)) = platform::read_macos_cookies_for_url(app, uuid, url).await {
+      if let Ok((_, summary)) = self.read_macos_cookies_for_account_url(app, &key, url).await {
         self.apply_cookie_expiry_summary(app, &key, summary).await;
       }
       let json = platform::format_exported_cookies_json(&specs, (now_ms() / 1000) as i64);
@@ -9813,9 +9813,13 @@ impl SessionManager {
   ) -> Result<Option<platform::CookieExpirySummary>, String> {
     #[cfg(target_os = "macos")]
     {
-      let _ = (url, proxy_raw, profile_dir);
+      let _ = (url, proxy_raw);
       let parsed_uuid = Uuid::parse_str(&key.uuid).map_err(|_| "账号资料标识无效".to_string())?;
       platform::write_macos_cookies_to_store(app, parsed_uuid, specs).await?;
+      if !key.provider_id.is_cue() {
+        let records = platform::imported_specs_to_macos_records(specs, now_ms());
+        let _ = Self::save_wk_cookie_snapshot(profile_dir, &records, now_ms());
+      }
       return Ok(None);
     }
 
@@ -10236,6 +10240,8 @@ impl SessionManager {
       // cue-fix-c：删除账号必须清掉落盘 token，否则会变成幽灵凭据。
       Self::purge_cue_session_token(&profile_dir);
     }
+    #[cfg(any(target_os = "macos", test))]
+    Self::purge_wk_cookie_snapshot(&profile_dir);
 
     if closed_desktop_view {
       tokio::time::sleep(std::time::Duration::from_millis(120)).await;
@@ -10420,8 +10426,9 @@ impl SessionManager {
   ) -> Result<String, String> {
     #[cfg(target_os = "macos")]
     {
-      let parsed_uuid = Uuid::parse_str(&key.uuid).map_err(|_| "无效的账号 UUID".to_string())?;
-      let specs = platform::read_macos_cookie_specs_for_hosts(app, parsed_uuid, hosts).await?;
+      let specs = self
+        .read_macos_cookie_specs_for_account(app, key, hosts)
+        .await?;
       return Ok(
         specs
           .into_iter()
@@ -10689,6 +10696,191 @@ impl SessionManager {
   fn is_server_auth_logout_reason(reason: &str) -> bool {
     let lowered = reason.to_ascii_lowercase();
     lowered.contains("server_auth") || lowered.contains("401") || lowered.contains("403")
+  }
+
+  #[cfg(any(target_os = "macos", test))]
+  const WK_COOKIE_SNAPSHOT_FILE: &str = "wk-cookies.json";
+
+  #[cfg(any(target_os = "macos", test))]
+  fn wk_cookie_snapshot_path(profile_dir: &Path) -> std::path::PathBuf {
+    profile_dir.join(Self::WK_COOKIE_SNAPSHOT_FILE)
+  }
+
+  #[cfg(any(target_os = "macos", test))]
+  fn save_wk_cookie_snapshot(
+    profile_dir: &Path,
+    cookies: &[platform::MacosCookieRecord],
+    updated_at_ms: u64,
+  ) -> Result<(), String> {
+    if cookies.is_empty() {
+      Self::purge_wk_cookie_snapshot(profile_dir);
+      return Ok(());
+    }
+    #[derive(serde::Serialize)]
+    #[serde(rename_all = "camelCase")]
+    struct SnapshotDoc<'a> {
+      version: u32,
+      updated_at_ms: u64,
+      cookies: &'a [platform::MacosCookieRecord],
+    }
+    std::fs::create_dir_all(profile_dir).map_err(|e| format!("创建账号资料目录失败: {e}"))?;
+    let path = Self::wk_cookie_snapshot_path(profile_dir);
+    let tmp = path.with_extension(format!("json.tmp.{}", std::process::id()));
+    let body = serde_json::to_vec(&SnapshotDoc {
+      version: 1,
+      updated_at_ms,
+      cookies,
+    })
+    .map_err(|e| format!("序列化 Cookie 快照失败: {e}"))?;
+    std::fs::write(&tmp, body).map_err(|e| format!("写入 Cookie 快照失败: {e}"))?;
+    #[cfg(unix)]
+    {
+      use std::os::unix::fs::PermissionsExt;
+      let _ = std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o600));
+    }
+    std::fs::rename(&tmp, &path).map_err(|e| {
+      let _ = std::fs::remove_file(&tmp);
+      format!("落盘 Cookie 快照失败: {e}")
+    })
+  }
+
+  #[cfg(any(target_os = "macos", test))]
+  fn load_wk_cookie_snapshot(
+    profile_dir: &Path,
+  ) -> Option<(Vec<platform::MacosCookieRecord>, u64)> {
+    #[derive(serde::Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct SnapshotDoc {
+      version: u32,
+      updated_at_ms: u64,
+      cookies: Vec<platform::MacosCookieRecord>,
+    }
+    let bytes = std::fs::read(Self::wk_cookie_snapshot_path(profile_dir)).ok()?;
+    let doc: SnapshotDoc = serde_json::from_slice(&bytes).ok()?;
+    if doc.version != 1 || doc.cookies.is_empty() {
+      return None;
+    }
+    Some((doc.cookies, doc.updated_at_ms))
+  }
+
+  #[cfg(any(target_os = "macos", test))]
+  fn purge_wk_cookie_snapshot(profile_dir: &Path) {
+    let path = Self::wk_cookie_snapshot_path(profile_dir);
+    if let Err(err) = std::fs::remove_file(path) {
+      if err.kind() != std::io::ErrorKind::NotFound {
+        eprintln!("[cookie-snapshot] purge failed: {err}");
+      }
+    }
+  }
+
+  #[cfg(any(target_os = "macos", test))]
+  fn select_macos_offline_cookie_records(
+    disk_records: Option<Vec<platform::MacosCookieRecord>>,
+    disk_mtime_ms: Option<u64>,
+    snapshot: Option<(Vec<platform::MacosCookieRecord>, u64)>,
+  ) -> Vec<platform::MacosCookieRecord> {
+    if let Some((snap_recs, snap_ts)) = snapshot.filter(|(recs, _)| !recs.is_empty()) {
+      let disk_newer = disk_mtime_ms.is_some_and(|mtime| mtime > snap_ts.saturating_add(5_000));
+      if disk_newer {
+        if let Some(recs) = disk_records.filter(|r| !r.is_empty()) {
+          return recs;
+        }
+      }
+      return snap_recs;
+    }
+    disk_records.unwrap_or_default()
+  }
+
+  #[cfg(target_os = "macos")]
+  async fn snapshot_live_webview_cookies_if_warm(&self, app: &AppHandle, key: &AccountKey) {
+    let base_key = base_account_key(key);
+    let (live_wv, profile_dir) = {
+      let locked = self.inner.lock().await;
+      let wv = locked
+        .warm_pool
+        .get(&base_key)
+        .and_then(|entry| app.get_webview(&entry.webview_label));
+      let pdir = locked.app_data_dir.join("profiles").join(&base_key.uuid);
+      (wv, pdir)
+    };
+    let Some(wv) = live_wv else {
+      return;
+    };
+    if let Ok(records) = platform::read_macos_webview_cookie_records(&wv).await {
+      if !records.is_empty() {
+        let _ = Self::save_wk_cookie_snapshot(&profile_dir, &records, now_ms());
+      }
+    }
+  }
+
+  #[cfg(target_os = "macos")]
+  async fn read_macos_cookie_records_for_account(
+    &self,
+    app: &AppHandle,
+    key: &AccountKey,
+  ) -> Result<Vec<platform::MacosCookieRecord>, String> {
+    let base_key = base_account_key(key);
+    let parsed_uuid = Uuid::parse_str(&base_key.uuid).map_err(|_| "无效的账号 UUID".to_string())?;
+    let (live_wv, profile_dir) = {
+      let locked = self.inner.lock().await;
+      let wv = locked
+        .warm_pool
+        .get(&base_key)
+        .and_then(|entry| app.get_webview(&entry.webview_label));
+      let pdir = locked.app_data_dir.join("profiles").join(&base_key.uuid);
+      (wv, pdir)
+    };
+    if let Some(wv) = live_wv {
+      if let Ok(records) = platform::read_macos_webview_cookie_records(&wv).await {
+        if !records.is_empty() {
+          return Ok(records);
+        }
+      }
+    }
+    let snapshot = Self::load_wk_cookie_snapshot(&profile_dir);
+    let disk_mtime_ms = platform::macos_binarycookies_mtime_ms(app, parsed_uuid);
+    let wk_or_disk = platform::read_macos_cookie_records_with_fallback(app, parsed_uuid).await;
+    match wk_or_disk {
+      Ok(records) => Ok(Self::select_macos_offline_cookie_records(
+        Some(records),
+        disk_mtime_ms,
+        snapshot,
+      )),
+      Err(err) => {
+        let selected = Self::select_macos_offline_cookie_records(None, disk_mtime_ms, snapshot);
+        if selected.is_empty() {
+          Err(err)
+        } else {
+          Ok(selected)
+        }
+      }
+    }
+  }
+
+  #[cfg(target_os = "macos")]
+  async fn read_macos_cookies_for_account_url(
+    &self,
+    app: &AppHandle,
+    key: &AccountKey,
+    url: Url,
+  ) -> Result<(String, platform::CookieExpirySummary), String> {
+    let records = self.read_macos_cookie_records_for_account(app, key).await?;
+    platform::filter_macos_cookies_for_url(&records, &url, now_ms())
+  }
+
+  #[cfg(target_os = "macos")]
+  async fn read_macos_cookie_specs_for_account(
+    &self,
+    app: &AppHandle,
+    key: &AccountKey,
+    allowed_hosts: Vec<String>,
+  ) -> Result<Vec<platform::ImportedCookieSpec>, String> {
+    let records = self.read_macos_cookie_records_for_account(app, key).await?;
+    Ok(platform::filter_macos_cookie_specs_for_hosts(
+      &records,
+      &allowed_hosts,
+      now_ms(),
+    ))
   }
 
   async fn read_xiaodou_cookie_header_for_key(&self, app: &AppHandle, key: &AccountKey) -> Result<String, String> {
@@ -13750,8 +13942,7 @@ impl SessionManager {
     #[cfg(target_os = "macos")]
     {
       let url = Url::parse(&spec.info.entry_url).map_err(|_| "服务入口地址无效".to_string())?;
-      let parsed_uuid = Uuid::parse_str(&key.uuid).map_err(|_| "无效的账号 UUID".to_string())?;
-      let (header, _) = platform::read_macos_cookies_for_url(app, parsed_uuid, url).await?;
+      let (header, _) = self.read_macos_cookies_for_account_url(app, key, url).await?;
       return Ok(header);
     }
     #[cfg(windows)]
@@ -13924,6 +14115,19 @@ impl SessionManager {
       .read_protocol_cookie_header_for_key(app, &key)
       .await
       .unwrap_or_default();
+
+    if cookie_header.trim().is_empty()
+      && (key.provider_id.is_hark() || key.provider_id.is_muse() || key.provider_id.is_xiaodou())
+    {
+      let mut locked = self.inner.lock().await;
+      if emit_notice {
+        locked.notice = Some("未读取到登录 Cookie，请切回网页端刷新或重新登录".to_string());
+      }
+      let snap = Self::snapshot_from_locked(&locked);
+      drop(locked);
+      self.emit_snapshot(app, &snap);
+      return Ok(snap);
+    }
 
     if key.provider_id.is_hark() {
       match crate::protocol_hark::fetch_account_status(proxy_url.as_ref(), &cookie_header).await {
@@ -14174,7 +14378,11 @@ impl SessionManager {
       provider_id: provider_id.clone(),
       uuid: uuid.clone(),
     };
-    let (is_active, is_authed, snap) = {
+    #[cfg(target_os = "macos")]
+    if enabled {
+      self.snapshot_live_webview_cookies_if_warm(app, &key).await;
+    }
+    let (is_active, is_authed, profile_dir_for_cleanup, snap) = {
       let mut locked = self.inner.lock().await;
       let idx = locked
         .store
@@ -14261,9 +14469,20 @@ impl SessionManager {
       if store_dirty {
         save_store_atomic(&locked.store_path, &locked.store)?;
       }
+      let profile_dir_for_cleanup = if !enabled {
+        Some(locked.app_data_dir.join("profiles").join(&uuid))
+      } else {
+        None
+      };
       let snap = Self::snapshot_from_locked(&locked);
-      (is_active, is_authed, snap)
+      (is_active, is_authed, profile_dir_for_cleanup, snap)
     };
+    #[cfg(any(target_os = "macos", test))]
+    if let Some(ref pdir) = profile_dir_for_cleanup {
+      Self::purge_wk_cookie_snapshot(pdir);
+    }
+    #[cfg(not(any(target_os = "macos", test)))]
+    let _ = profile_dir_for_cleanup;
     if provider_id.is_dot() && !enabled {
       self.cancel_pending_dot_oauth_for_uuid(&uuid);
     }
@@ -14283,7 +14502,26 @@ impl SessionManager {
     app: &AppHandle,
     enabled: bool,
   ) -> Result<ManagerSnapshot, String> {
-    let (changed_count, need_switch_key, snap) = {
+    #[cfg(target_os = "macos")]
+    if enabled {
+      let snapshot_keys: Vec<AccountKey> = {
+        let locked = self.inner.lock().await;
+        locked
+          .store
+          .accounts
+          .iter()
+          .filter(|acc| acc.provider_id.is_muse() || acc.provider_id.is_hark())
+          .map(|acc| AccountKey {
+            provider_id: acc.provider_id.clone(),
+            uuid: acc.uuid.clone(),
+          })
+          .collect()
+      };
+      for k in snapshot_keys {
+        self.snapshot_live_webview_cookies_if_warm(app, &k).await;
+      }
+    }
+    let (changed_count, need_switch_key, cleanup_dirs, snap) = {
       let mut locked = self.inner.lock().await;
       let mut target_keys: Vec<(ProviderId, String)> = Vec::new();
       let mut changed_count = 0usize;
@@ -14376,8 +14614,22 @@ impl SessionManager {
       } else {
         None
       };
-      (changed_count, need_switch_key, Self::snapshot_from_locked(&locked))
+      let cleanup_dirs: Vec<std::path::PathBuf> = if !enabled {
+        target_keys
+          .iter()
+          .map(|(_, uuid)| locked.app_data_dir.join("profiles").join(uuid))
+          .collect()
+      } else {
+        Vec::new()
+      };
+      (changed_count, need_switch_key, cleanup_dirs, Self::snapshot_from_locked(&locked))
     };
+    #[cfg(any(target_os = "macos", test))]
+    for pdir in cleanup_dirs {
+      Self::purge_wk_cookie_snapshot(&pdir);
+    }
+    #[cfg(not(any(target_os = "macos", test)))]
+    let _ = cleanup_dirs;
     self.emit_snapshot(app, &snap);
     if let Some(active_key) = need_switch_key {
       if changed_count > 0 {
@@ -19051,6 +19303,8 @@ impl SessionManager {
       // cue-fix-c：登出必须清掉落盘 token。
       Self::purge_cue_session_token(&profile_dir);
     }
+    #[cfg(any(target_os = "macos", test))]
+    Self::purge_wk_cookie_snapshot(&profile_dir);
 
     if closed_desktop_view {
       tokio::time::sleep(std::time::Duration::from_millis(150)).await;
@@ -19561,17 +19815,15 @@ impl SessionManager {
 
       #[cfg(target_os = "macos")]
       {
-        let _ = app;
-        if let Ok(parsed_uuid) = Uuid::parse_str(&acc.uuid) {
-          if let Ok(list) = platform::read_macos_cookie_specs_for_hosts(
-            app,
-            parsed_uuid,
-            spec.cookie_hosts(),
-          )
+        let key = AccountKey {
+          provider_id: acc.provider_id.clone(),
+          uuid: acc.uuid.clone(),
+        };
+        if let Ok(list) = self
+          .read_macos_cookie_specs_for_account(app, &key, spec.cookie_hosts())
           .await
-          {
-            cookie_specs = list;
-          }
+        {
+          cookie_specs = list;
         }
       }
 
@@ -27185,6 +27437,14 @@ impl SessionManager {
     if key.provider_id.is_dot() {
       self.cancel_dot_watchers_for_account(&key.uuid);
     }
+    #[cfg(any(target_os = "macos", test))]
+    if Self::is_server_auth_logout_reason(reason) || reason.starts_with("webview_") {
+      let profile_dir = {
+        let locked = self.inner.lock().await;
+        locked.app_data_dir.join("profiles").join(&key.uuid)
+      };
+      Self::purge_wk_cookie_snapshot(&profile_dir);
+    }
     let snap_opt = {
       let mut locked = self.inner.lock().await;
       Self::apply_logged_out_state_locked(&mut locked, &key, view_instance_id)
@@ -27292,7 +27552,7 @@ impl SessionManager {
         };
 
         #[cfg(target_os = "macos")]
-        let platform_target = Uuid::parse_str(&key.uuid).ok().map(|uuid| (url, uuid));
+        let platform_target = Some((url, key.clone()));
 
         #[cfg(windows)]
         let platform_target = locked
@@ -27309,7 +27569,8 @@ impl SessionManager {
       };
 
       #[cfg(target_os = "macos")]
-      let summary_res = platform::read_macos_cookies_for_url(app, handle, url)
+      let summary_res = self
+        .read_macos_cookies_for_account_url(app, &handle, url)
         .await
         .map(|(_, summary)| summary);
 
@@ -40060,5 +40321,86 @@ mod tests {
     assert!(p_first_round.contains("问题：\n首轮提问正文"));
 
     let _ = std::fs::remove_dir_all(&temp_dir);
+  }
+
+  #[test]
+  fn wk_cookie_snapshot_roundtrip_precedence_and_cleanup() {
+    let (root, profile_dir) = cue_test_profile_dir("wk-cookies");
+    let snap_rec = crate::platform::MacosCookieRecord {
+      name: "hatch_sess".to_string(),
+      value: "live_mem_val".to_string(),
+      domain: ".muse.ai".to_string(),
+      path: "/".to_string(),
+      secure: true,
+      http_only: true,
+      same_site: None,
+      session_only: true,
+      expires_at_ms: None,
+    };
+    let disk_rec = crate::platform::MacosCookieRecord {
+      name: "hatch_sess".to_string(),
+      value: "disk_newer_val".to_string(),
+      domain: ".muse.ai".to_string(),
+      path: "/".to_string(),
+      secure: true,
+      http_only: true,
+      same_site: None,
+      session_only: false,
+      expires_at_ms: Some(1_900_000_000_000),
+    };
+
+    SessionManager::save_wk_cookie_snapshot(&profile_dir, &[snap_rec.clone()], 1_000_000).unwrap();
+    #[cfg(unix)]
+    {
+      use std::os::unix::fs::PermissionsExt;
+      let mode = std::fs::metadata(SessionManager::wk_cookie_snapshot_path(&profile_dir))
+        .unwrap()
+        .permissions()
+        .mode()
+        & 0o777;
+      assert_eq!(mode, 0o600);
+    }
+
+    let loaded = SessionManager::load_wk_cookie_snapshot(&profile_dir).expect("snapshot should load");
+    assert_eq!(loaded.0.len(), 1);
+    assert_eq!(loaded.0[0].value, "live_mem_val");
+    assert_eq!(loaded.1, 1_000_000);
+
+    // 1) 无快照（如已登录的旧账号直接切协议）-> 用磁盘 Cookies.binarycookies
+    let from_disk_only = SessionManager::select_macos_offline_cookie_records(
+      Some(vec![disk_rec.clone()]),
+      Some(900_000),
+      None,
+    );
+    assert_eq!(from_disk_only[0].value, "disk_newer_val");
+
+    // 2) 快照刚捕获且磁盘刷新在 5s 窗口内 -> 用快照（保留内存会话 Cookie）
+    let snap_preferred = SessionManager::select_macos_offline_cookie_records(
+      Some(vec![disk_rec.clone()]),
+      Some(1_002_000),
+      Some(loaded.clone()),
+    );
+    assert_eq!(snap_preferred[0].value, "live_mem_val");
+
+    // 3) 磁盘明显更新（>5s，代表后续在网页端重新登录过）-> 用磁盘新 Cookie
+    let disk_newer = SessionManager::select_macos_offline_cookie_records(
+      Some(vec![disk_rec]),
+      Some(1_020_000),
+      Some(loaded),
+    );
+    assert_eq!(disk_newer[0].value, "disk_newer_val");
+
+    // 4) 损坏或版本不对的快照安全忽略；purge 可幂等清理
+    std::fs::write(
+      SessionManager::wk_cookie_snapshot_path(&profile_dir),
+      br#"{"version":99,"updatedAtMs":1,"cookies":[]}"#,
+    )
+    .unwrap();
+    assert_eq!(SessionManager::load_wk_cookie_snapshot(&profile_dir), None);
+    SessionManager::purge_wk_cookie_snapshot(&profile_dir);
+    assert!(!SessionManager::wk_cookie_snapshot_path(&profile_dir).exists());
+    SessionManager::purge_wk_cookie_snapshot(&profile_dir);
+
+    let _ = std::fs::remove_dir_all(&root);
   }
 }

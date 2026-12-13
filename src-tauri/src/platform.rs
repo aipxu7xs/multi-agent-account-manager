@@ -2011,20 +2011,374 @@ pub fn summarize_cookie_expiry(cookies: &[CookieMeta], now_ms: u64) -> CookieExp
     .unwrap_or_default()
 }
 
+#[cfg(any(target_os = "macos", test))]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MacosCookieRecord {
+  pub name: String,
+  pub value: String,
+  pub domain: String,
+  pub path: String,
+  pub secure: bool,
+  pub http_only: bool,
+  pub same_site: Option<String>,
+  pub session_only: bool,
+  pub expires_at_ms: Option<u64>,
+}
+
+#[cfg(any(target_os = "macos", test))]
+fn macos_cookie_is_expired(rec: &MacosCookieRecord, now_ms: u64) -> bool {
+  !rec.session_only && rec.expires_at_ms.is_some_and(|exp| exp <= now_ms)
+}
+
+#[cfg(any(target_os = "macos", test))]
+pub fn filter_macos_cookies_for_url(
+  records: &[MacosCookieRecord],
+  url: &url::Url,
+  now_ms: u64,
+) -> Result<(String, CookieExpirySummary), String> {
+  let host = url
+    .host_str()
+    .ok_or_else(|| "服务域名无效".to_string())?
+    .to_ascii_lowercase();
+  let path = url.path();
+  let is_https = url.scheme().eq_ignore_ascii_case("https");
+  let mut pairs = Vec::new();
+  let mut metas = Vec::new();
+
+  for rec in records {
+    if rec.name.trim().is_empty() || macos_cookie_is_expired(rec, now_ms) {
+      continue;
+    }
+    if rec.secure && !is_https {
+      continue;
+    }
+    let domain = rec.domain.trim().to_ascii_lowercase();
+    let domain_matches = match domain.strip_prefix('.') {
+      Some(bare) => {
+        host == bare || host.strip_suffix(bare).is_some_and(|prefix| prefix.ends_with('.'))
+      }
+      None => host == domain,
+    };
+    let cookie_path = if rec.path.is_empty() { "/" } else { rec.path.as_str() };
+    let path_matches = path == cookie_path
+      || path
+        .strip_prefix(cookie_path)
+        .is_some_and(|suffix| cookie_path.ends_with('/') || suffix.starts_with('/'));
+    if domain_matches && path_matches {
+      metas.push(CookieMeta {
+        name: rec.name.clone(),
+        http_only: rec.http_only,
+        session_only: rec.session_only,
+        expires_at_ms: rec.expires_at_ms,
+      });
+      pairs.push((cookie_path.len(), format!("{}={}", rec.name, rec.value)));
+    }
+  }
+
+  pairs.sort_by_key(|(path_len, _)| std::cmp::Reverse(*path_len));
+  let header = pairs
+    .into_iter()
+    .map(|(_, pair)| pair)
+    .collect::<Vec<_>>()
+    .join("; ");
+  let summary = summarize_cookie_expiry(&metas, now_ms);
+  Ok((header, summary))
+}
+
+#[cfg(any(target_os = "macos", test))]
+pub fn filter_macos_cookie_specs_for_hosts(
+  records: &[MacosCookieRecord],
+  allowed_hosts: &[String],
+  now_ms: u64,
+) -> Vec<ImportedCookieSpec> {
+  let mut out = Vec::new();
+  for rec in records {
+    if rec.name.trim().is_empty() || macos_cookie_is_expired(rec, now_ms) {
+      continue;
+    }
+    let raw_domain = rec.domain.trim();
+    let domain_norm = raw_domain.trim_start_matches('.').to_ascii_lowercase();
+    if domain_norm.is_empty()
+      || (!allowed_hosts.is_empty()
+        && !allowed_hosts
+          .iter()
+          .any(|allowed| crate::providers::host_matches(&domain_norm, allowed)))
+    {
+      continue;
+    }
+    let max_age_secs = if rec.session_only {
+      None
+    } else {
+      rec
+        .expires_at_ms
+        .map(|exp| ((exp.saturating_sub(now_ms)) / 1000).clamp(1, 365 * 86_400) as i64)
+    };
+    out.push(ImportedCookieSpec {
+      name: rec.name.clone(),
+      value: rec.value.clone(),
+      domain: if raw_domain.starts_with('.') {
+        raw_domain.to_ascii_lowercase()
+      } else {
+        domain_norm
+      },
+      path: if rec.path.is_empty() {
+        "/".to_string()
+      } else {
+        rec.path.clone()
+      },
+      secure: rec.secure,
+      http_only: rec.http_only,
+      same_site: rec.same_site.clone(),
+      max_age_secs,
+    });
+  }
+  out
+}
+
+#[cfg(any(target_os = "macos", test))]
+fn read_cstr_at(buf: &[u8], offset: usize) -> Option<String> {
+  if offset < 56 || offset >= buf.len() {
+    return None;
+  }
+  let end_rel = buf[offset..].iter().position(|&b| b == 0)?;
+  Some(String::from_utf8_lossy(&buf[offset..offset + end_rel]).into_owned())
+}
+
+/// 解析 macOS WebKit `Cookies.binarycookies` 二进制文件。
+///
+/// 当 `WKWebsiteDataStore` 没有附着活跃 `WKWebView` 时（如切换为轻量协议、
+/// 冷启动、热池窗口被回收后），`WKHTTPCookieStore::getAllCookies` 在 macOS
+/// 上经常返回空列表；直接读取磁盘上的 `Cookies.binarycookies` 可作为兜底。
+#[cfg(any(target_os = "macos", test))]
+pub fn parse_macos_binarycookies(bytes: &[u8]) -> Result<Vec<MacosCookieRecord>, String> {
+  const APPLE_EPOCH_OFFSET_SECS: f64 = 978_307_200.0;
+  if bytes.len() < 8 || &bytes[0..4] != b"cook" {
+    return Err("无效的 binarycookies 文件头".to_string());
+  }
+  let num_pages = u32::from_be_bytes(bytes[4..8].try_into().unwrap()) as usize;
+  if num_pages > 65_536 {
+    return Err("binarycookies 页数异常".to_string());
+  }
+  let header_end = 8usize
+    .checked_add(num_pages.saturating_mul(4))
+    .ok_or_else(|| "binarycookies 头部溢出".to_string())?;
+  if header_end > bytes.len() {
+    return Err("binarycookies 页表被截断".to_string());
+  }
+
+  let mut page_sizes = Vec::with_capacity(num_pages);
+  for i in 0..num_pages {
+    let pos = 8 + i * 4;
+    page_sizes.push(u32::from_be_bytes(bytes[pos..pos + 4].try_into().unwrap()) as usize);
+  }
+
+  let mut out = Vec::new();
+  let mut offset = header_end;
+  for page_size in page_sizes {
+    let page_end = offset
+      .checked_add(page_size)
+      .ok_or_else(|| "binarycookies 页偏移溢出".to_string())?;
+    if page_size < 8 || page_end > bytes.len() {
+      return Err("binarycookies 页数据被截断".to_string());
+    }
+    let page = &bytes[offset..page_end];
+    offset = page_end;
+    if page[0..4] != [0x00, 0x00, 0x01, 0x00] {
+      return Err("binarycookies 页标识无效".to_string());
+    }
+    let num_cookies = u32::from_le_bytes(page[4..8].try_into().unwrap()) as usize;
+    let table_end = 8usize
+      .checked_add(num_cookies.saturating_mul(4))
+      .ok_or_else(|| "binarycookies Cookie 表溢出".to_string())?;
+    if table_end > page.len() {
+      return Err("binarycookies Cookie 偏移表被截断".to_string());
+    }
+
+    for i in 0..num_cookies {
+      let pos = 8 + i * 4;
+      let co = u32::from_le_bytes(page[pos..pos + 4].try_into().unwrap()) as usize;
+      if co + 56 > page.len() {
+        continue;
+      }
+      let slice = &page[co..];
+      let rec_size = u32::from_le_bytes(slice[0..4].try_into().unwrap()) as usize;
+      let rec_len = rec_size.min(slice.len());
+      if rec_len < 56 {
+        continue;
+      }
+      let rec = &slice[..rec_len];
+      let flags = u32::from_le_bytes(rec[8..12].try_into().unwrap());
+      let url_off = u32::from_le_bytes(rec[16..20].try_into().unwrap()) as usize;
+      let name_off = u32::from_le_bytes(rec[20..24].try_into().unwrap()) as usize;
+      let path_off = u32::from_le_bytes(rec[24..28].try_into().unwrap()) as usize;
+      let val_off = u32::from_le_bytes(rec[28..32].try_into().unwrap()) as usize;
+      let exp_cf = f64::from_le_bytes(rec[40..48].try_into().unwrap());
+
+      let (Some(raw_domain), Some(name), Some(path), Some(value)) = (
+        read_cstr_at(rec, url_off),
+        read_cstr_at(rec, name_off),
+        read_cstr_at(rec, path_off),
+        read_cstr_at(rec, val_off),
+      ) else {
+        continue;
+      };
+      let domain = raw_domain.trim().to_ascii_lowercase();
+      if domain.is_empty() || name.trim().is_empty() {
+        continue;
+      }
+      let (session_only, expires_at_ms) = if !exp_cf.is_finite() || exp_cf == 0.0 {
+        (true, None)
+      } else {
+        let unix_secs = exp_cf + APPLE_EPOCH_OFFSET_SECS;
+        if unix_secs <= 0.0 {
+          (false, Some(0))
+        } else {
+          (false, unix_secs_f64_to_ms(unix_secs))
+        }
+      };
+      out.push(MacosCookieRecord {
+        name,
+        value,
+        domain,
+        path: if path.is_empty() { "/".to_string() } else { path },
+        secure: (flags & 0x01) != 0,
+        http_only: (flags & 0x04) != 0,
+        same_site: None,
+        session_only,
+        expires_at_ms,
+      });
+    }
+  }
+  Ok(out)
+}
+
 #[cfg(target_os = "macos")]
-pub async fn read_macos_cookies_for_url(
+fn macos_binarycookies_candidates(app: &tauri::AppHandle, uuid: Uuid) -> Vec<std::path::PathBuf> {
+  use tauri::Manager;
+
+  let mut webkit_roots = Vec::new();
+  if let Ok(data_dir) = app.path().data_dir() {
+    if let Some(lib_dir) = data_dir.parent() {
+      webkit_roots.push(lib_dir.join("WebKit"));
+    }
+  }
+  if let Some(home) = std::env::var_os("HOME").map(std::path::PathBuf::from) {
+    let fallback_root = home.join("Library").join("WebKit");
+    if !webkit_roots.contains(&fallback_root) {
+      webkit_roots.push(fallback_root);
+    }
+  }
+  let cfg_id = app.config().identifier.trim().to_string();
+  if cfg_id.is_empty() {
+    return Vec::new();
+  }
+  let uuid_lower = uuid.hyphenated().to_string().to_ascii_lowercase();
+  let uuid_upper = uuid.hyphenated().to_string().to_ascii_uppercase();
+  let mut out = Vec::new();
+  for webkit_dir in webkit_roots {
+    for u in [&uuid_lower, &uuid_upper] {
+      let path = webkit_dir
+        .join(&cfg_id)
+        .join("WebsiteDataStore")
+        .join(u)
+        .join("Cookies")
+        .join("Cookies.binarycookies");
+      if !out.contains(&path) {
+        out.push(path);
+      }
+    }
+  }
+  out
+}
+
+#[cfg(target_os = "macos")]
+pub fn macos_binarycookies_mtime_ms(app: &tauri::AppHandle, uuid: Uuid) -> Option<u64> {
+  for path in macos_binarycookies_candidates(app, uuid) {
+    if let Ok(meta) = std::fs::metadata(&path) {
+      if let Ok(mtime) = meta.modified() {
+        if let Ok(dur) = mtime.duration_since(std::time::UNIX_EPOCH) {
+          return Some(dur.as_millis() as u64);
+        }
+      }
+    }
+  }
+  None
+}
+
+#[cfg(target_os = "macos")]
+fn read_macos_binarycookies_from_disk(
   app: &tauri::AppHandle,
   uuid: Uuid,
-  url: url::Url,
-) -> Result<(String, CookieExpirySummary), String> {
+) -> Option<Vec<MacosCookieRecord>> {
+  for path in macos_binarycookies_candidates(app, uuid) {
+    let Ok(bytes) = std::fs::read(&path) else {
+      continue;
+    };
+    if let Ok(records) = parse_macos_binarycookies(&bytes) {
+      if !records.is_empty() {
+        return Some(records);
+      }
+    }
+  }
+  None
+}
+
+#[cfg(target_os = "macos")]
+fn convert_ns_cookies_to_records(
+  cookies: &objc2_foundation::NSArray<objc2_foundation::NSHTTPCookie>,
+) -> Vec<MacosCookieRecord> {
+  let now_ms = crate::storage::now_ms();
+  let mut out = Vec::new();
+  for cookie in cookies.to_vec() {
+    let raw_domain = cookie.domain().to_string();
+    let domain_norm = raw_domain.trim().trim_start_matches('.').to_ascii_lowercase();
+    let name = cookie.name().to_string();
+    if domain_norm.is_empty() || name.trim().is_empty() {
+      continue;
+    }
+    let expires_at_ms = cookie
+      .expiresDate()
+      .and_then(|date| unix_secs_f64_to_ms(date.timeIntervalSince1970()));
+    let expired = expires_at_ms.is_some_and(|exp| exp <= now_ms)
+      || cookie.expiresDate().is_some_and(|date| date.timeIntervalSinceNow() <= 0.0);
+    let path = cookie.path().to_string();
+    out.push(MacosCookieRecord {
+      name,
+      value: cookie.value().to_string(),
+      domain: if raw_domain.starts_with('.') {
+        raw_domain.to_ascii_lowercase()
+      } else {
+        domain_norm
+      },
+      path: if path.is_empty() { "/".to_string() } else { path },
+      secure: cookie.isSecure(),
+      http_only: cookie.isHTTPOnly(),
+      same_site: normalize_same_site(
+        cookie
+          .sameSitePolicy()
+          .as_ref()
+          .map(ToString::to_string)
+          .as_deref(),
+      ),
+      session_only: cookie.isSessionOnly(),
+      expires_at_ms: if expired { Some(0) } else { expires_at_ms },
+    });
+  }
+  out
+}
+
+#[cfg(target_os = "macos")]
+async fn read_macos_wkstore_records(
+  app: &tauri::AppHandle,
+  uuid: Uuid,
+) -> Result<Vec<MacosCookieRecord>, String> {
   use objc2::{AnyThread, MainThreadMarker};
   use objc2_foundation::{NSArray, NSHTTPCookie, NSString, NSUUID};
   use objc2_web_kit::WKWebsiteDataStore;
   use std::cell::RefCell;
   use std::ptr::NonNull;
 
-  let host = url.host_str().ok_or_else(|| "服务域名无效".to_string())?.to_owned();
-  let path = url.path().to_owned();
   let (sender, receiver) = tokio::sync::oneshot::channel();
   app
     .run_on_main_thread(move || {
@@ -2040,49 +2394,100 @@ pub async fn read_macos_cookies_for_url(
       let store = unsafe { WKWebsiteDataStore::dataStoreForIdentifier(&identifier, main_thread) };
       let sender = RefCell::new(Some(sender));
       let callback = block2::RcBlock::new(move |cookies: NonNull<NSArray<NSHTTPCookie>>| {
-        let now_ms = crate::storage::now_ms();
-        let mut pairs = Vec::new();
-        let mut metas = Vec::new();
-        for cookie in unsafe { cookies.as_ref() }.to_vec() {
-          let domain = cookie.domain().to_string().to_ascii_lowercase();
-          let domain_matches = match domain.strip_prefix('.') {
-            Some(domain) => host == domain
-              || host.strip_suffix(domain).is_some_and(|prefix| prefix.ends_with('.')),
-            None => host == domain,
-          };
-          let cookie_path = cookie.path().to_string();
-          let path_matches = path == cookie_path
-            || path.strip_prefix(&cookie_path).is_some_and(|suffix| {
-              cookie_path.ends_with('/') || suffix.starts_with('/')
-            });
-          let expires_at_ms = cookie
-            .expiresDate()
-            .and_then(|date| unix_secs_f64_to_ms(date.timeIntervalSince1970()));
-          let expired = expires_at_ms.is_some_and(|exp| exp <= now_ms)
-            || cookie.expiresDate().is_some_and(|date| date.timeIntervalSinceNow() <= 0.0);
-          if domain_matches && path_matches && !expired {
-            let name = cookie.name().to_string();
-            let value = cookie.value().to_string();
-            metas.push(CookieMeta {
-              name: name.clone(),
-              http_only: cookie.isHTTPOnly(),
-              session_only: cookie.isSessionOnly(),
-              expires_at_ms,
-            });
-            pairs.push((cookie_path.len(), format!("{name}={value}")));
-          }
-        }
-        pairs.sort_by_key(|(path_len, _)| std::cmp::Reverse(*path_len));
-        let header = pairs.into_iter().map(|(_, pair)| pair).collect::<Vec<_>>().join("; ");
-        let summary = summarize_cookie_expiry(&metas, now_ms);
+        let records = convert_ns_cookies_to_records(unsafe { cookies.as_ref() });
         if let Some(sender) = sender.borrow_mut().take() {
-          let _ = sender.send(Ok((header, summary)));
+          let _ = sender.send(Ok(records));
         }
       });
-  unsafe { store.httpCookieStore().getAllCookies(&callback) };
+      unsafe { store.httpCookieStore().getAllCookies(&callback) };
     })
     .map_err(|_| "读取账号 Cookie 失败".to_string())?;
   receiver.await.map_err(|_| "读取账号 Cookie 中断".to_string())?
+}
+
+#[cfg(target_os = "macos")]
+pub async fn read_macos_webview_cookie_records(
+  webview: &tauri::Webview,
+) -> Result<Vec<MacosCookieRecord>, String> {
+  use objc2_foundation::{NSArray, NSHTTPCookie};
+  use std::cell::RefCell;
+  use std::ptr::NonNull;
+
+  let (sender, receiver) = tokio::sync::oneshot::channel();
+  let sender_slot = std::sync::Arc::new(std::sync::Mutex::new(Some(sender)));
+  let sender_cb = std::sync::Arc::clone(&sender_slot);
+  webview
+    .with_webview(move |platform_wv| unsafe {
+      let wk: &objc2_web_kit::WKWebView = &*platform_wv.inner().cast();
+      let cookie_store = wk.configuration().websiteDataStore().httpCookieStore();
+      let sender = RefCell::new(sender_cb.lock().ok().and_then(|mut g| g.take()));
+      let callback = block2::RcBlock::new(move |cookies: NonNull<NSArray<NSHTTPCookie>>| {
+        let records = convert_ns_cookies_to_records(cookies.as_ref());
+        if let Some(tx) = sender.borrow_mut().take() {
+          let _ = tx.send(Ok(records));
+        }
+      });
+      cookie_store.getAllCookies(&callback);
+    })
+    .map_err(|_| "读取 WebView Cookie 失败".to_string())?;
+  receiver.await.map_err(|_| "读取 WebView Cookie 中断".to_string())?
+}
+
+#[cfg(any(target_os = "macos", test))]
+pub fn imported_specs_to_macos_records(
+  specs: &[ImportedCookieSpec],
+  now_ms: u64,
+) -> Vec<MacosCookieRecord> {
+  specs
+    .iter()
+    .filter(|s| !s.name.trim().is_empty())
+    .map(|s| {
+      let expires_at_ms = s.max_age_secs.map(|secs| {
+        if secs <= 0 {
+          0
+        } else {
+          now_ms.saturating_add((secs as u64).saturating_mul(1000))
+        }
+      });
+      MacosCookieRecord {
+        name: s.name.clone(),
+        value: s.value.clone(),
+        domain: s.domain.to_ascii_lowercase(),
+        path: if s.path.is_empty() { "/".to_string() } else { s.path.clone() },
+        secure: s.secure,
+        http_only: s.http_only,
+        same_site: s.same_site.clone(),
+        session_only: expires_at_ms.is_none(),
+        expires_at_ms,
+      }
+    })
+    .collect()
+}
+
+#[cfg(target_os = "macos")]
+pub async fn read_macos_cookie_records_with_fallback(
+  app: &tauri::AppHandle,
+  uuid: Uuid,
+) -> Result<Vec<MacosCookieRecord>, String> {
+  match read_macos_wkstore_records(app, uuid).await {
+    Ok(records) if !records.is_empty() => Ok(records),
+    wk_res => {
+      if let Some(disk_records) = read_macos_binarycookies_from_disk(app, uuid) {
+        return Ok(disk_records);
+      }
+      wk_res
+    }
+  }
+}
+
+#[cfg(target_os = "macos")]
+pub async fn read_macos_cookies_for_url(
+  app: &tauri::AppHandle,
+  uuid: Uuid,
+  url: url::Url,
+) -> Result<(String, CookieExpirySummary), String> {
+  let records = read_macos_cookie_records_with_fallback(app, uuid).await?;
+  filter_macos_cookies_for_url(&records, &url, crate::storage::now_ms())
 }
 
 #[cfg(target_os = "macos")]
@@ -2235,80 +2640,12 @@ pub async fn read_macos_cookie_specs_for_hosts(
   uuid: Uuid,
   allowed_hosts: Vec<String>,
 ) -> Result<Vec<ImportedCookieSpec>, String> {
-  use objc2::{AnyThread, MainThreadMarker};
-  use objc2_foundation::{NSArray, NSHTTPCookie, NSString, NSUUID};
-  use objc2_web_kit::WKWebsiteDataStore;
-  use std::cell::RefCell;
-  use std::ptr::NonNull;
-
-  let (sender, receiver) = tokio::sync::oneshot::channel();
-  app
-    .run_on_main_thread(move || {
-      let identifier = NSString::from_str(&uuid.to_string());
-      let Some(identifier) = NSUUID::initWithUUIDString(NSUUID::alloc(), &identifier) else {
-        let _ = sender.send(Err("账号资料标识无效".to_string()));
-        return;
-      };
-      let Some(main_thread) = MainThreadMarker::new() else {
-        let _ = sender.send(Err("读取账号 Cookie 失败".to_string()));
-        return;
-      };
-      let store = unsafe { WKWebsiteDataStore::dataStoreForIdentifier(&identifier, main_thread) };
-      let sender = RefCell::new(Some(sender));
-      let callback = block2::RcBlock::new(move |cookies: NonNull<NSArray<NSHTTPCookie>>| {
-        let now_ms = crate::storage::now_ms();
-        let mut out = Vec::new();
-        for cookie in unsafe { cookies.as_ref() }.to_vec() {
-          let raw_domain = cookie.domain().to_string();
-          let domain_norm = raw_domain.trim().trim_start_matches('.').to_ascii_lowercase();
-          if domain_norm.is_empty()
-            || (!allowed_hosts.is_empty()
-              && !allowed_hosts
-                .iter()
-                .any(|allowed| crate::providers::host_matches(&domain_norm, allowed)))
-          {
-            continue;
-          }
-          let expires_at_ms = cookie
-            .expiresDate()
-            .and_then(|date| unix_secs_f64_to_ms(date.timeIntervalSince1970()));
-          let expired = expires_at_ms.is_some_and(|exp| exp <= now_ms)
-            || cookie.expiresDate().is_some_and(|date| date.timeIntervalSinceNow() <= 0.0);
-          if expired {
-            continue;
-          }
-          let name = cookie.name().to_string();
-          if name.is_empty() {
-            continue;
-          }
-          let value = cookie.value().to_string();
-          let path = cookie.path().to_string();
-          let max_age_secs = expires_at_ms
-            .map(|exp| ((exp.saturating_sub(now_ms)) / 1000).clamp(1, 365 * 86_400) as i64);
-          let same_site = normalize_same_site(cookie.sameSitePolicy().as_ref().map(ToString::to_string).as_deref());
-          out.push(ImportedCookieSpec {
-            name,
-            value,
-            domain: if raw_domain.starts_with('.') {
-              raw_domain.to_ascii_lowercase()
-            } else {
-              domain_norm
-            },
-            path: if path.is_empty() { "/".to_string() } else { path },
-            secure: cookie.isSecure(),
-            http_only: cookie.isHTTPOnly(),
-            same_site,
-            max_age_secs,
-          });
-        }
-        if let Some(sender) = sender.borrow_mut().take() {
-          let _ = sender.send(Ok(out));
-        }
-      });
-  unsafe { store.httpCookieStore().getAllCookies(&callback) };
-    })
-    .map_err(|_| "读取账号 Cookie 失败".to_string())?;
-  receiver.await.map_err(|_| "读取账号 Cookie 中断".to_string())?
+  let records = read_macos_cookie_records_with_fallback(app, uuid).await?;
+  Ok(filter_macos_cookie_specs_for_hosts(
+    &records,
+    &allowed_hosts,
+    crate::storage::now_ms(),
+  ))
 }
 
 #[cfg(any(target_os = "macos", windows))]
@@ -5532,5 +5869,108 @@ mod tests {
       degraded.fallback_notice().as_deref(),
       Some("已用 系统默认浏览器 打开登录页（你选的方式不可用）")
     );
+  }
+
+  fn build_binarycookies_fixture(pages: &[Vec<(&str, &str, &str, &str, u32, f64)>]) -> Vec<u8> {
+    let mut encoded_pages = Vec::with_capacity(pages.len());
+    for page_cookies in pages {
+      let mut page = Vec::new();
+      page.extend_from_slice(&[0x00, 0x00, 0x01, 0x00]);
+      page.extend_from_slice(&(page_cookies.len() as u32).to_le_bytes());
+      let header_len = 8 + page_cookies.len() * 4;
+      let mut records = Vec::new();
+      let mut offsets = Vec::with_capacity(page_cookies.len());
+      for &(domain, name, path, value, flags, exp_cf) in page_cookies {
+        let off = header_len + records.len();
+        offsets.push(off as u32);
+        let mut rec = vec![0u8; 56];
+        let uo = rec.len() as u32;
+        rec.extend_from_slice(domain.as_bytes());
+        rec.push(0);
+        let no = rec.len() as u32;
+        rec.extend_from_slice(name.as_bytes());
+        rec.push(0);
+        let po = rec.len() as u32;
+        rec.extend_from_slice(path.as_bytes());
+        rec.push(0);
+        let vo = rec.len() as u32;
+        rec.extend_from_slice(value.as_bytes());
+        rec.push(0);
+        let size = rec.len() as u32;
+        rec[0..4].copy_from_slice(&size.to_le_bytes());
+        rec[8..12].copy_from_slice(&flags.to_le_bytes());
+        rec[16..20].copy_from_slice(&uo.to_le_bytes());
+        rec[20..24].copy_from_slice(&no.to_le_bytes());
+        rec[24..28].copy_from_slice(&po.to_le_bytes());
+        rec[28..32].copy_from_slice(&vo.to_le_bytes());
+        rec[40..48].copy_from_slice(&exp_cf.to_le_bytes());
+        records.extend_from_slice(&rec);
+      }
+      for off in offsets {
+        page.extend_from_slice(&off.to_le_bytes());
+      }
+      page.extend_from_slice(&records);
+      encoded_pages.push(page);
+    }
+    let mut out = Vec::from(&b"cook"[..]);
+    out.extend_from_slice(&(encoded_pages.len() as u32).to_be_bytes());
+    for p in &encoded_pages {
+      out.extend_from_slice(&(p.len() as u32).to_be_bytes());
+    }
+    for p in encoded_pages {
+      out.extend_from_slice(&p);
+    }
+    out.extend_from_slice(&[0u8; 8]);
+    out
+  }
+
+  #[test]
+  fn parse_and_filter_macos_binarycookies_covers_muse_and_expiry() {
+    // 2030-01-01T00:00:00Z in CFAbsoluteTime (~29 years after 2001-01-01)
+    let future_cf = 915_148_800.0_f64;
+    let expired_cf = 100_000_000.0_f64;
+    let now_ms = 1_800_000_000_000_u64;
+    let raw = build_binarycookies_fixture(&[
+      vec![
+        (".muse.ai", "hatch_sess", "/", "sess_val", 0x420d, future_cf),
+        ("muse.ai", "__Host-hatch_one_tap", "/", "tap_val", 0x423d, future_cf + 60.0),
+        (".muse.ai", "old_tok", "/", "stale", 0x420d, expired_cf),
+      ],
+      vec![
+        ("muse.ai", "chat_scoped", "/chat", "scoped_v", 0x4209, 0.0),
+        (".facebook.com", "datr", "/", "fb_val", 0x4215, future_cf),
+      ],
+    ]);
+
+    let records = parse_macos_binarycookies(&raw).expect("valid binarycookies");
+    assert_eq!(records.len(), 5);
+    assert!(records[0].secure && records[0].http_only);
+    assert!(records[3].session_only && records[3].expires_at_ms.is_none());
+
+    let muse_url = url::Url::parse("https://muse.ai/").unwrap();
+    let (hdr_root, summary_root) = filter_macos_cookies_for_url(&records, &muse_url, now_ms).unwrap();
+    assert!(hdr_root.contains("hatch_sess=sess_val"));
+    assert!(hdr_root.contains("__Host-hatch_one_tap=tap_val"));
+    assert!(!hdr_root.contains("old_tok"));
+    assert!(!hdr_root.contains("chat_scoped"));
+    assert!(!hdr_root.contains("fb_val"));
+    assert!(!summary_root.session_only);
+    assert!(summary_root.expires_at_ms.unwrap() > now_ms);
+
+    let muse_chat_url = url::Url::parse("https://muse.ai/chat/123").unwrap();
+    let (hdr_chat, _) = filter_macos_cookies_for_url(&records, &muse_chat_url, now_ms).unwrap();
+    assert!(hdr_chat.starts_with("chat_scoped=scoped_v; "));
+
+    let specs = filter_macos_cookie_specs_for_hosts(
+      &records,
+      &["muse.ai".to_string()],
+      now_ms,
+    );
+    assert_eq!(specs.len(), 3);
+    assert!(specs.iter().all(|s| s.domain.contains("muse.ai")));
+
+    // 畸形与截断数据必须安全报错，不能 panic
+    assert!(parse_macos_binarycookies(b"nope").is_err());
+    assert!(parse_macos_binarycookies(&raw[..16]).is_err());
   }
 }
