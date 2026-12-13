@@ -2541,220 +2541,29 @@ fn migrate_from_value(root: Value) -> Result<(AccountsStoreFile, bool), String> 
   ))
 }
 
-/// 内联 `data:` URI 媒体落盘阈值：URL 字符串超过 64 KB 才外置到 `media_cache/`。
-///
-/// 几十 KB 的缩略图继续内联（外置反而给前端多加一次 IPC），
-/// 真正撑爆 `accounts.json` 的是每张几 MB 的 base64 图片。
-pub const INLINE_MEDIA_OFFLOAD_MIN_BYTES: usize = 64 * 1024;
-
-/// 内联媒体外置的统计结果：迁移条数 / 命中已有文件 / 失败条数 / 释放的 JSON 字节。
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct MediaOffloadStats {
-  pub migrated: usize,
-  pub reused: usize,
-  pub failed: usize,
-  pub freed_bytes: u64,
-}
-
-impl MediaOffloadStats {
-  pub fn changed(&self) -> bool {
-    self.migrated > 0
-  }
-
-  pub fn summary(&self) -> String {
-    format!(
-      "migrated={} reused={} failed={} freed={}B",
-      self.migrated, self.reused, self.failed, self.freed_bytes
-    )
-  }
-}
-
-/// 按 mime 决定落盘扩展名：png / jpeg / webp / gif，其余一律 `bin`。
-fn inline_media_cache_ext(mime: &str) -> &'static str {
-  let m = mime.to_ascii_lowercase();
-  if m.contains("png") {
-    "png"
-  } else if m.contains("jpeg") || m.contains("jpg") {
-    "jpg"
-  } else if m.contains("webp") {
-    "webp"
-  } else if m.contains("gif") {
-    "gif"
-  } else {
-    "bin"
-  }
-}
-
-/// 解出 `data:<mime>;base64,<payload>` 的 (mime, 字节)。
-///
-/// 非 base64、缺逗号、payload 超 28 MB、base64 损坏一律返回 `None`，
-/// 调用方据此保留原 url（宁可文件大，也不丢数据）。
-pub fn decode_inline_base64_data_url(raw_url: &str) -> Option<(String, Vec<u8>)> {
-  use base64::Engine as _;
-  let rest = raw_url.trim().strip_prefix("data:")?;
-  let (meta, payload) = rest.split_once(',')?;
-  if !meta.to_ascii_lowercase().contains(";base64") {
-    return None;
-  }
-  let mime = meta
-    .split(';')
-    .next()
-    .map(str::trim)
-    .filter(|s| !s.is_empty())
-    .unwrap_or("application/octet-stream")
-    .to_string();
-  if payload.len() > 28_000_000 {
-    return None;
-  }
-  let bytes = base64::engine::general_purpose::STANDARD
-    .decode(payload.trim())
-    .ok()?;
-  Some((mime, bytes))
-}
-
-fn write_media_cache_file(cache_dir: &Path, target: &Path, bytes: &[u8]) -> Result<(), String> {
-  fs::create_dir_all(cache_dir).map_err(|e| format!("创建媒体缓存目录失败: {e}"))?;
-  let file_name = target
-    .file_name()
-    .and_then(|n| n.to_str())
-    .unwrap_or("media")
-    .to_string();
-  let tmp_path = cache_dir.join(format!(".{file_name}.tmp-{}", Uuid::new_v4().simple()));
-  fs::write(&tmp_path, bytes).map_err(|e| {
-    let _ = fs::remove_file(&tmp_path);
-    format!("写入媒体缓存失败: {e}")
-  })?;
-  if fs::rename(&tmp_path, target).is_err() {
-    let copied = fs::copy(&tmp_path, target);
-    let _ = fs::remove_file(&tmp_path);
-    copied.map_err(|e| format!("落盘媒体缓存失败: {e}"))?;
-  }
-  Ok(())
-}
-
-fn is_media_already_local(item: &GroupMediaAttachment) -> bool {
-  item
-    .local_path
-    .as_deref()
-    .map(str::trim)
-    .is_some_and(|p| !p.is_empty())
-}
-
-fn media_item_needs_offload(item: &GroupMediaAttachment) -> bool {
-  if is_media_already_local(item) {
-    return false;
-  }
-  let url = item.url.trim();
-  url.starts_with("data:") && url.len() > INLINE_MEDIA_OFFLOAD_MIN_BYTES
-}
-
-/// 单个媒体项：内联 base64 → `media_cache/<sha256 前 16 字节>.<ext>`。
-///
-/// - 已是 `local_path` 引用的跳过（幂等）
-/// - `http(s)` / 相对链接一律不动
-/// - 内容相同复用已有文件（按内容哈希命名，天然去重）
-/// - 任何写盘失败都保留原 url，只记日志
-fn offload_one_media_item(
-  item: &mut GroupMediaAttachment,
-  cache_dir: &Path,
-  stats: &mut MediaOffloadStats,
-) {
-  if !media_item_needs_offload(item) {
-    return;
-  }
-  let url_len = item.url.trim().len();
-  let Some((mime, bytes)) = decode_inline_base64_data_url(&item.url) else {
-    stats.failed += 1;
-    eprintln!(
-      "[media-offload] skip-undecodable kind={} name={:?} chars={url_len}",
-      item.kind, item.name
-    );
-    return;
-  };
-  if bytes.is_empty() {
-    stats.failed += 1;
-    return;
-  }
-  let digest = crate::sync_bundle::sha256_hex_bytes(&bytes);
-  // 这些文件是消息媒体的**唯一副本**（JSON 里只留引用），必须与可回收的缓存区分开：
-    // prune_media_cache_dir 会跳过 `off-` 前缀，避免把原始数据当缓存删掉。
-    let cache_name = format!("off-{}.{}", &digest[..32], inline_media_cache_ext(&mime));
-  let cache_path = cache_dir.join(&cache_name);
-  if cache_path.is_file() {
-    stats.reused += 1;
-  } else if let Err(err) = write_media_cache_file(cache_dir, &cache_path, &bytes) {
-    stats.failed += 1;
-    eprintln!(
-      "[media-offload] write-failed target={} err={err} —— 保留原 url 不丢数据",
-      cache_path.display()
-    );
-    return;
-  }
-  item.local_path = Some(cache_name);
-  item.size_bytes = Some(bytes.len() as u64);
-  if item
-    .mime_type
-    .as_deref()
-    .map(str::trim)
-    .filter(|s| !s.is_empty())
-    .is_none()
-  {
-    item.mime_type = Some(mime);
-  }
-  // 只丢 JSON 里的内联副本，文件已经在 media_cache 里了。
-  item.url.clear();
-  stats.migrated += 1;
-  stats.freed_bytes = stats.freed_bytes.saturating_add(url_len as u64);
-}
-
-/// 把一组媒体项里的内联 base64 外置到 `cache_dir`（就地改写）。幂等。
-pub fn offload_media_attachments(
-  items: &mut [GroupMediaAttachment],
-  cache_dir: &Path,
-) -> MediaOffloadStats {
-  let mut stats = MediaOffloadStats::default();
-  for item in items.iter_mut() {
-    offload_one_media_item(item, cache_dir, &mut stats);
-  }
-  stats
-}
-
-/// 遍历 `cue_direct_chats[].messages[].media[]` 与
-/// `archived_topics[].messages[].media[]`，把大块内联 base64 落到 `media_cache/`。
-///
-/// 就地改写（幂等）：迁移过的项 `url` 为空、`local_path` 有值，再次调用不会重复处理。
-pub fn offload_inline_media_to_cache(
-  store: &mut AccountsStoreFile,
-  cache_dir: &Path,
-) -> MediaOffloadStats {
-  let mut stats = MediaOffloadStats::default();
-  for chat in store.cue_direct_chats.iter_mut() {
-    for msg in chat.messages.iter_mut() {
-      for item in msg.media.iter_mut() {
-        offload_one_media_item(item, cache_dir, &mut stats);
-      }
-    }
-    for topic in chat.archived_topics.iter_mut() {
-      for msg in topic.messages.iter_mut() {
-        for item in msg.media.iter_mut() {
-          offload_one_media_item(item, cache_dir, &mut stats);
-        }
-      }
-    }
-  }
-  stats
-}
-
-/// 便宜的先扫一遍：没有任何待外置的内联媒体时，序列化路径完全不变。
-fn store_has_inline_media_to_offload(store: &AccountsStoreFile) -> bool {
-  let hit = |msgs: &[GroupChatMessage]| {
-    msgs
+/// 构造不带消息正文的 `CueDirectChatRecord` 元数据副本（保留话题、远端 thread 绑定与游标）。
+pub(crate) fn strip_cue_direct_chat_messages(chat: &CueDirectChatRecord) -> CueDirectChatRecord {
+  CueDirectChatRecord {
+    provider_id: chat.provider_id.clone(),
+    account_uuid: chat.account_uuid.clone(),
+    thread_url: chat.thread_url.clone(),
+    last_remote_event_id: chat.last_remote_event_id.clone(),
+    active_topic_id: chat.active_topic_id.clone(),
+    active_topic_title: chat.active_topic_title.clone(),
+    archived_topics: chat
+      .archived_topics
       .iter()
-      .any(|msg| msg.media.iter().any(media_item_needs_offload))
-  };
-  store.cue_direct_chats.iter().any(|chat| {
-    hit(&chat.messages) || chat.archived_topics.iter().any(|topic| hit(&topic.messages))
-  })
+      .map(|topic| DirectChatTopic {
+        id: topic.id.clone(),
+        title: topic.title.clone(),
+        thread_url: topic.thread_url.clone(),
+        last_remote_event_id: topic.last_remote_event_id.clone(),
+        updated_at_ms: topic.updated_at_ms,
+        messages: Vec::new(),
+      })
+      .collect(),
+    messages: Vec::new(),
+  }
 }
 
 /// 落盘视图：**不写 Cue 直聊的聊天记录**，只保留会话元数据。
@@ -2775,27 +2584,7 @@ fn store_for_persist(store: &AccountsStoreFile) -> AccountsStoreFile {
     cue_direct_chats: store
       .cue_direct_chats
       .iter()
-      .map(|chat| CueDirectChatRecord {
-        provider_id: chat.provider_id.clone(),
-        account_uuid: chat.account_uuid.clone(),
-        thread_url: chat.thread_url.clone(),
-        last_remote_event_id: chat.last_remote_event_id.clone(),
-        active_topic_id: chat.active_topic_id.clone(),
-        active_topic_title: chat.active_topic_title.clone(),
-        archived_topics: chat
-          .archived_topics
-          .iter()
-          .map(|topic| DirectChatTopic {
-            id: topic.id.clone(),
-            title: topic.title.clone(),
-            thread_url: topic.thread_url.clone(),
-            last_remote_event_id: topic.last_remote_event_id.clone(),
-            updated_at_ms: topic.updated_at_ms,
-            messages: Vec::new(),
-          })
-          .collect(),
-        messages: Vec::new(),
-      })
+      .map(strip_cue_direct_chat_messages)
       .collect(),
     proxy_pools: store.proxy_pools.clone(),
     custom_providers: store.custom_providers.clone(),
@@ -2809,24 +2598,8 @@ pub fn save_store_atomic(path: &Path, store: &AccountsStoreFile) -> Result<(), S
   if let Some(parent) = path.parent() {
     fs::create_dir_all(parent).map_err(|e| format!("创建配置目录失败: {e}"))?;
   }
-  // 写入时兜底：不管调用方有没有先迁移，落盘的 JSON 里都不再出现大块 base64。
-  // 仅当真的还有内联大媒体时才 clone 一次 store（正常情况下走零拷贝快路径）。
-  let mut persist_view = store_for_persist(store);
-  if store_has_inline_media_to_offload(&persist_view) {
-    if let Some(parent) = path.parent() {
-      let cache_dir = parent.join("media_cache");
-      let stats = offload_inline_media_to_cache(&mut persist_view, &cache_dir);
-      if stats.changed() {
-        eprintln!(
-          "[media-offload] save-store {} dir={}",
-          stats.summary(),
-          cache_dir.display()
-        );
-      }
-    }
-  }
-  let store = &persist_view;
-  let bytes = serde_json::to_vec_pretty(store).map_err(|e| format!("序列化配置失败: {e}"))?;
+  let persist_view = store_for_persist(store);
+  let bytes = serde_json::to_vec_pretty(&persist_view).map_err(|e| format!("序列化配置失败: {e}"))?;
   let tmp_name = format!(
     ".accounts.json.tmp.{}",
     Uuid::new_v4().simple()
@@ -3730,225 +3503,91 @@ mod tests {
     assert_eq!(store.notes[0].id, "n1");
   }
 
-  // ---- media-offload：内联媒体落盘 --------------------------------------
+  #[test]
+  fn save_store_atomic_strips_cue_direct_chat_messages_only_on_disk() {
+    let temp_dir = std::env::temp_dir().join(format!("maam-persist-strip-{}", Uuid::new_v4()));
+    std::fs::create_dir_all(&temp_dir).expect("create temp dir");
+    let store_path = temp_dir.join("accounts.json");
 
-  fn inline_data_url(bytes_len: usize, mime: &str) -> String {
-    use base64::Engine as _;
-    let payload = base64::engine::general_purpose::STANDARD.encode(vec![7u8; bytes_len]);
-    format!("data:{mime};base64,{payload}")
-  }
-
-  fn offload_test_media(kind: &str, url: String, local_path: Option<&str>) -> GroupMediaAttachment {
-    GroupMediaAttachment {
-      kind: kind.to_string(),
-      url,
-      mime_type: Some("image/png".to_string()),
-      name: Some("shot.png".to_string()),
-      local_path: local_path.map(str::to_string),
-      text_preview: None,
-      size_bytes: None,
-      sync_blob_sha256: None,
-    }
-  }
-
-  fn offload_test_message(id: &str, content: &str, media: Vec<GroupMediaAttachment>) -> GroupChatMessage {
-    GroupChatMessage {
-      id: id.to_string(),
-      role: "assistant".to_string(),
-      sender: None,
-      sender_name: "Cue".to_string(),
-      content: content.to_string(),
-      created_at_ms: 100,
-      status: GroupReplyStatus::Done,
-      targets: Vec::new(),
-      error: None,
-      stage_label: None,
-      hop_depth: 0,
-      auto_routed_channel: None,
-      media,
-      pending_approval: None,
-      remote_id: Some(format!("remote-{id}")),
-      note_actions: Vec::new(),
-    }
-  }
-
-  fn offload_test_store(active_media: Vec<GroupMediaAttachment>, archived_media: Vec<GroupMediaAttachment>) -> AccountsStoreFile {
-    let mut store = AccountsStoreFile::default();
+    let (mut store, _) = migrate_from_value(json!({
+      "version": STORE_VERSION,
+      "accounts": [{
+        "providerId": "cue",
+        "uuid": "11111111-1111-4111-8111-111111111111",
+        "alias": "Cue测试"
+      }]
+    }))
+    .expect("migrate base store");
     store.cue_direct_chats.push(CueDirectChatRecord {
       provider_id: None,
       account_uuid: "11111111-1111-4111-8111-111111111111".to_string(),
-      thread_url: None,
-      last_remote_event_id: None,
-      active_topic_id: None,
-      active_topic_title: None,
+      thread_url: Some("https://cue.im/app/threads/abc".to_string()),
+      last_remote_event_id: Some("ev-99".to_string()),
+      active_topic_id: Some("topic-cur".to_string()),
+      active_topic_title: Some("当前话题".to_string()),
       archived_topics: vec![DirectChatTopic {
         id: "topic-1".to_string(),
         title: "历史话题".to_string(),
-        thread_url: None,
-        last_remote_event_id: None,
+        thread_url: Some("https://cue.im/app/threads/old".to_string()),
+        last_remote_event_id: Some("ev-10".to_string()),
         updated_at_ms: 50,
-        messages: vec![offload_test_message("msg-archived", "归档内容", archived_media)],
+        messages: vec![GroupChatMessage {
+          id: "msg-archived".to_string(),
+          role: "assistant".to_string(),
+          sender: None,
+          sender_name: "Cue".to_string(),
+          content: "历史回复".to_string(),
+          created_at_ms: 50,
+          status: GroupReplyStatus::Done,
+          targets: Vec::new(),
+          error: None,
+          stage_label: None,
+          hop_depth: 0,
+          auto_routed_channel: None,
+          media: Vec::new(),
+          pending_approval: None,
+          remote_id: Some("remote-arch".to_string()),
+          note_actions: Vec::new(),
+        }],
       }],
-      messages: vec![offload_test_message("msg-1", "正文内容", active_media)],
+      messages: vec![GroupChatMessage {
+        id: "msg-1".to_string(),
+        role: "assistant".to_string(),
+        sender: None,
+        sender_name: "Cue".to_string(),
+        content: "当次会话消息".to_string(),
+        created_at_ms: 100,
+        status: GroupReplyStatus::Done,
+        targets: Vec::new(),
+        error: None,
+        stage_label: None,
+        hop_depth: 0,
+        auto_routed_channel: None,
+        media: Vec::new(),
+        pending_approval: None,
+        remote_id: Some("remote-1".to_string()),
+        note_actions: Vec::new(),
+      }],
     });
-    store
-  }
 
-  fn offload_temp_cache_dir(tag: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("maam-media-offload-{tag}-{}", Uuid::new_v4()));
-    std::fs::create_dir_all(&dir).expect("create cache dir");
-    dir
-  }
+    save_store_atomic(&store_path, &store).expect("save store");
+    // 内存里的当次会话消息不受影响
+    assert_eq!(store.cue_direct_chats[0].messages.len(), 1);
+    assert_eq!(store.cue_direct_chats[0].archived_topics[0].messages.len(), 1);
+    // 不产生多余的 media_cache 文件
+    assert!(!temp_dir.join("media_cache").exists());
 
-  #[test]
-  fn offload_keeps_small_inline_media_untouched() {
-    let cache_dir = offload_temp_cache_dir("small");
-    let small = inline_data_url(8 * 1024, "image/png");
-    assert!(small.len() > 1024 && small.len() < INLINE_MEDIA_OFFLOAD_MIN_BYTES);
-    let mut store = offload_test_store(vec![offload_test_media("image", small.clone(), None)], Vec::new());
+    // 落盘只留会话元数据，消息已清空
+    let reloaded = load_or_migrate_store(&store_path).store;
+    let dc = &reloaded.cue_direct_chats[0];
+    assert_eq!(dc.thread_url.as_deref(), Some("https://cue.im/app/threads/abc"));
+    assert_eq!(dc.last_remote_event_id.as_deref(), Some("ev-99"));
+    assert_eq!(dc.active_topic_id.as_deref(), Some("topic-cur"));
+    assert!(dc.messages.is_empty());
+    assert_eq!(dc.archived_topics.len(), 1);
+    assert_eq!(dc.archived_topics[0].title, "历史话题");
+    assert!(dc.archived_topics[0].messages.is_empty());
 
-    let stats = offload_inline_media_to_cache(&mut store, &cache_dir);
-
-    assert_eq!(stats.migrated, 0);
-    assert_eq!(stats.failed, 0);
-    let item = &store.cue_direct_chats[0].messages[0].media[0];
-    assert_eq!(item.url, small, "小于 64 KB 的内联数据必须原样保留");
-    assert!(item.local_path.is_none());
-    assert_eq!(std::fs::read_dir(&cache_dir).unwrap().count(), 0);
-    let _ = std::fs::remove_dir_all(&cache_dir);
-  }
-
-  #[test]
-  fn offload_moves_large_inline_media_to_media_cache() {
-    let cache_dir = offload_temp_cache_dir("large");
-    let big = inline_data_url(60 * 1024, "image/png");
-    assert!(big.len() > INLINE_MEDIA_OFFLOAD_MIN_BYTES);
-    let mut store = offload_test_store(
-      vec![offload_test_media("image", big.clone(), None)],
-      vec![offload_test_media("image", big.clone(), None)],
-    );
-
-    let stats = offload_inline_media_to_cache(&mut store, &cache_dir);
-
-    assert_eq!(stats.migrated, 2, "直聊消息与归档话题都要迁移");
-    assert_eq!(stats.failed, 0);
-    assert_eq!(stats.freed_bytes, (big.len() * 2) as u64);
-    for item in [
-      &store.cue_direct_chats[0].messages[0].media[0],
-      &store.cue_direct_chats[0].archived_topics[0].messages[0].media[0],
-    ] {
-      assert_eq!(item.url, "");
-      let local = item.local_path.as_deref().expect("local_path 必须有值");
-      let path = cache_dir.join(local);
-      assert!(path.is_file(), "落盘文件必须存在: {}", path.display());
-      assert_eq!(std::fs::metadata(&path).unwrap().len(), 60 * 1024);
-      assert_eq!(item.size_bytes, Some(60 * 1024));
-      assert!(local.ends_with(".png"), "扩展名按 mime 推导: {local}");
-      // `off-` 前缀是硬约束：prune_media_cache_dir 靠它区分「原始数据」和「可回收缓存」，
-      // 少了这个前缀，清理逻辑会把唯一副本删掉。
-      assert!(
-        local.starts_with("off-"),
-        "文件名必须带 off- 前缀以豁免缓存清理: {local}"
-      );
-      assert_eq!(
-        local.len(),
-        4 + 32 + 1 + 3,
-        "文件名 = off- + sha256 前 16 字节 hex + 扩展名"
-      );
-    }
-    // 内容相同 → 只产生一个文件
-    assert_eq!(std::fs::read_dir(&cache_dir).unwrap().count(), 1);
-    let _ = std::fs::remove_dir_all(&cache_dir);
-  }
-
-  #[test]
-  fn offload_is_idempotent_for_same_content() {
-    let cache_dir = offload_temp_cache_dir("idem");
-    let big = inline_data_url(80 * 1024, "image/jpeg");
-    let mut store = offload_test_store(vec![offload_test_media("image", big, None)], Vec::new());
-
-    let first = offload_inline_media_to_cache(&mut store, &cache_dir);
-    assert_eq!(first.migrated, 1);
-    let name_after_first = store.cue_direct_chats[0].messages[0].media[0]
-      .local_path
-      .clone()
-      .expect("local_path");
-
-    // 第二次：已是 local_path 引用 → 完全不动
-    let second = offload_inline_media_to_cache(&mut store, &cache_dir);
-    assert_eq!(second.migrated, 0);
-    assert_eq!(second.failed, 0);
-    assert_eq!(second.reused, 0);
-    assert_eq!(
-      store.cue_direct_chats[0].messages[0].media[0].local_path.as_deref(),
-      Some(name_after_first.as_str())
-    );
-    assert_eq!(std::fs::read_dir(&cache_dir).unwrap().count(), 1);
-
-    // 同一份内容重新内联出现（另一条消息）→ 复用已有文件，不再写盘
-    store.cue_direct_chats[0].messages.push(offload_test_message(
-      "msg-2",
-      "重复图片",
-      vec![offload_test_media("image", inline_data_url(80 * 1024, "image/jpeg"), None)],
-    ));
-    let third = offload_inline_media_to_cache(&mut store, &cache_dir);
-    assert_eq!(third.migrated, 1);
-    assert_eq!(third.reused, 1);
-    assert_eq!(
-      store.cue_direct_chats[0].messages[1].media[0].local_path.as_deref(),
-      Some(name_after_first.as_str())
-    );
-    assert_eq!(std::fs::read_dir(&cache_dir).unwrap().count(), 1);
-    let _ = std::fs::remove_dir_all(&cache_dir);
-  }
-
-  #[test]
-  fn offload_keeps_message_and_media_shape() {
-    let cache_dir = offload_temp_cache_dir("shape");
-    let big = inline_data_url(70 * 1024, "image/png");
-    let mut store = offload_test_store(
-      vec![
-        offload_test_media("image", big, None),
-        offload_test_media("image", inline_data_url(1024, "image/gif"), None),
-      ],
-      vec![offload_test_media("image", inline_data_url(66 * 1024, "image/webp"), None)],
-    );
-    let before_messages = store.cue_direct_chats[0].messages.len();
-    let before_archived = store.cue_direct_chats[0].archived_topics[0].messages.len();
-
-    offload_inline_media_to_cache(&mut store, &cache_dir);
-
-    let chat = &store.cue_direct_chats[0];
-    assert_eq!(chat.messages.len(), before_messages);
-    assert_eq!(chat.archived_topics[0].messages.len(), before_archived);
-    assert_eq!(chat.messages[0].content, "正文内容");
-    assert_eq!(chat.archived_topics[0].messages[0].content, "归档内容");
-    assert_eq!(chat.messages[0].remote_id.as_deref(), Some("remote-msg-1"));
-    assert_eq!(chat.messages[0].media.len(), 2, "媒体数量不变");
-    assert_eq!(chat.archived_topics[0].messages[0].media.len(), 1);
-  }
-
-  #[test]
-  fn offload_never_touches_http_media() {
-    let cache_dir = offload_temp_cache_dir("http");
-    let http = "https://images.example.com/a/very/long/name.png?x=1&y=2".to_string();
-    let mut store = offload_test_store(
-      vec![
-        offload_test_media("image", http.clone(), None),
-        offload_test_media("image", "http://cdn.example.com/b.jpg".to_string(), None),
-      ],
-      Vec::new(),
-    );
-
-    let stats = offload_inline_media_to_cache(&mut store, &cache_dir);
-
-    assert_eq!(stats.migrated, 0);
-    assert_eq!(stats.failed, 0);
-    let media = &store.cue_direct_chats[0].messages[0].media;
-    assert_eq!(media[0].url, http);
-    assert_eq!(media[1].url, "http://cdn.example.com/b.jpg");
-    assert!(media.iter().all(|m| m.local_path.is_none()));
-    assert_eq!(std::fs::read_dir(&cache_dir).unwrap().count(), 0);
-    let _ = std::fs::remove_dir_all(&cache_dir);
+    let _ = std::fs::remove_dir_all(&temp_dir);
   }
 }

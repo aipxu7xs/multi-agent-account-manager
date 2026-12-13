@@ -5993,35 +5993,16 @@ impl SessionManager {
   pub fn new(app_data_dir: PathBuf) -> Self {
     let store_path = app_data_dir.join("accounts.json");
     let mut loaded = load_or_migrate_store(&store_path);
-    // 一次性瘦身：旧版本把整张图（每条消息可达 42 MB base64）直接写进 accounts.json，
-    // 导致文件涨到 351 MB，之后每次状态变化都要写 300+ MB。
-    // 这里在加载后立刻把大块内联媒体外置到 media_cache/，并马上回写一次。
-    // 幂等：已经是 local_path 引用的项不会被再次处理。
-    // 有 UUID 归属冲突时不动文件（那时用户还停在管理页，不替用户做决定）。
-    let media_cache_dir = app_data_dir.join("media_cache");
-    if loaded.conflicts.is_empty() {
-      let offload_stats =
-        crate::storage::offload_inline_media_to_cache(&mut loaded.store, &media_cache_dir);
-      if offload_stats.changed() {
-        eprintln!(
-          "[media-offload] startup {} dir={}",
-          offload_stats.summary(),
-          media_cache_dir.display()
-        );
-        match save_store_atomic(&store_path, &loaded.store) {
-          Ok(()) => eprintln!("[media-offload] startup save-ok path={}", store_path.display()),
-          Err(err) => eprintln!(
-            "[media-offload] startup save-failed path={} err={err} —— 内存已迁移，下次状态变化会重试",
-            store_path.display()
-          ),
-        }
+    // 云端直聊记录不落盘；若读到历史版本残留的 messages，启动时清空并回写一次让 accounts.json 瘦身。
+    if loaded.conflicts.is_empty()
+      && loaded.store.cue_direct_chats.iter().any(|c| {
+        !c.messages.is_empty() || c.archived_topics.iter().any(|t| !t.messages.is_empty())
+      })
+    {
+      for chat in &mut loaded.store.cue_direct_chats {
+        *chat = crate::storage::strip_cue_direct_chat_messages(chat);
       }
-      if offload_stats.failed > 0 {
-        eprintln!(
-          "[media-offload] startup failures={} —— 这些项保留原 url，不丢数据",
-          offload_stats.failed
-        );
-      }
+      let _ = save_store_atomic(&store_path, &loaded.store);
     }
     crate::providers::sync_custom_providers(&loaded.store.custom_providers);
     let initial_minimize = loaded.store.settings.minimize_to_tray;
@@ -10430,10 +10411,9 @@ impl SessionManager {
   /// 随快照全量推给 WebView 后 JS 堆膨胀到 1.5 GB —— 主界面直接卡死。
   const SNAPSHOT_MAX_INLINE_MEDIA_CHARS: usize = 256 * 1024;
 
-  /// 已落盘（有 `local_path`）的媒体在快照里保留内联的上限。
+  /// 快照里 `local_path` 存在时保留内联副本的上限（64 KB）。
   ///
-  /// 和 storage 的落盘阈值（64 KB）对齐：超过它的内联副本磁盘上已经有了，
-  /// 再推给 WebView 纯属浪费 —— 前端按 `local_path` 走 `load_cached_media` 懒加载。
+  /// 超过它的附件已经在 `media_cache/` 有缓存文件，只把 `local_path` 推给前端走 `load_cached_media` 懒加载。
   const SNAPSHOT_MAX_INLINE_MEDIA_CHARS_WITH_LOCAL: usize = 64 * 1024;
 
   fn trim_media_for_snapshot(
@@ -11536,9 +11516,9 @@ impl SessionManager {
     latest_event_id: Option<String>,
     only_assistant_push: bool,
   ) {
-    let media_cache_dir = {
+    let app_data_dir = {
       let locked = self.inner.lock().await;
-      locked.app_data_dir.join("media_cache")
+      locked.app_data_dir.clone()
     };
     let mut prepared = Vec::with_capacity(remote_msgs.len());
     for m in remote_msgs {
@@ -11553,15 +11533,20 @@ impl SessionManager {
       } else {
         crate::protocol_client::extract_markdown_media(&m.content)
       };
-      // 新抓下来的图片是内联 base64（单张可达 12 MB），入库前就落盘：
-      // 这样内存里的 store 也只有 local_path，快照能把引用推给前端懒加载。
-      let mut media = media;
-      if !media.is_empty() {
-        let stats = crate::storage::offload_media_attachments(&mut media, &media_cache_dir);
-        if stats.changed() {
-          eprintln!("[media-offload] ingest-remote {}", stats.summary());
-        }
-      }
+      // 远端图片（内联 base64 单张可达 12 MB）统一写入常规 media_cache：
+      // 既让快照传 local_path 给前端懒加载显示图片，又可由 prune_media_cache_dir 自动回收。
+      let media = if media.is_empty() {
+        media
+      } else {
+        Self::cache_group_media_attachments(
+          &app_data_dir,
+          &ProviderId::cue(),
+          proxy_url,
+          cookie_header.unwrap_or_default(),
+          media,
+        )
+        .await
+      };
       prepared.push((m, media));
     }
 
@@ -18438,14 +18423,19 @@ impl SessionManager {
           .store
           .cue_direct_chats
           .iter()
-          .cloned()
           .filter(|c| {
             let pid = c.provider_id.clone().unwrap_or_else(ProviderId::cue);
             pid.is_external() || kept_keys.contains(&(pid, c.account_uuid.to_ascii_lowercase()))
           })
+          .map(crate::storage::strip_cue_direct_chat_messages)
           .collect::<Vec<_>>()
       } else {
-        locked.store.cue_direct_chats.clone()
+        locked
+          .store
+          .cue_direct_chats
+          .iter()
+          .map(crate::storage::strip_cue_direct_chat_messages)
+          .collect::<Vec<_>>()
       };
       (
         accounts,
@@ -29191,9 +29181,28 @@ impl SessionManager {
     }
   }
 
-  /// `data:<mime>;base64,...` → (mime, 字节)。实现落在 storage，媒体外置共用同一份解析。
+  /// `data:<mime>;base64,...` → (mime, 字节)。
   fn decode_data_url_bytes(raw_url: &str) -> Option<(String, Vec<u8>)> {
-    crate::storage::decode_inline_base64_data_url(raw_url)
+    use base64::Engine as _;
+    let rest = raw_url.trim().strip_prefix("data:")?;
+    let (meta, payload) = rest.split_once(',')?;
+    if !meta.to_ascii_lowercase().contains(";base64") {
+      return None;
+    }
+    let mime = meta
+      .split(';')
+      .next()
+      .map(str::trim)
+      .filter(|s| !s.is_empty())
+      .unwrap_or("application/octet-stream")
+      .to_string();
+    if payload.len() > 28_000_000 {
+      return None;
+    }
+    let bytes = base64::engine::general_purpose::STANDARD
+      .decode(payload.trim())
+      .ok()?;
+    Some((mime, bytes))
   }
 
   fn extract_utf8_text_preview(
@@ -29244,14 +29253,6 @@ impl SessionManager {
         continue;
       };
       if !meta.is_file() {
-        continue;
-      }
-      // `off-` 前缀是媒体外置后的**唯一副本**（store 里只有引用），不是可回收缓存。
-      if path
-        .file_name()
-        .and_then(|n| n.to_str())
-        .is_some_and(|n| n.starts_with("off-"))
-      {
         continue;
       }
       let len = meta.len();
@@ -36114,6 +36115,35 @@ mod tests {
       std::fs::read_dir(&temp_dir).expect("read_dir").count(),
       410
     );
+    let _ = std::fs::remove_dir_all(&temp_dir);
+  }
+
+  #[test]
+  fn decode_data_url_and_prune_treats_off_prefix_as_regular_cache() {
+    let (mime, bytes) =
+      SessionManager::decode_data_url_bytes("data:image/png;base64,AAAA").expect("valid data url");
+    assert_eq!(mime, "image/png");
+    assert_eq!(bytes, vec![0, 0, 0]);
+    assert!(SessionManager::decode_data_url_bytes("https://example.com/a.png").is_none());
+
+    let temp_dir = std::env::temp_dir().join(format!("maam-prune-off-test-{}", Uuid::new_v4()));
+    std::fs::create_dir_all(&temp_dir).expect("create prune dir");
+    let stale_time = std::time::SystemTime::now() - std::time::Duration::from_secs(3600);
+    let off_path = temp_dir.join("off-stale-orphan.png");
+    let off_file = std::fs::File::create(&off_path).expect("create off file");
+    drop(off_file);
+    std::fs::write(&off_path, b"stale").expect("write off file");
+    let f = std::fs::File::options().write(true).open(&off_path).expect("open off");
+    f.set_modified(stale_time).expect("backdate off mtime");
+    drop(f);
+
+    for i in 0..405 {
+      let p = temp_dir.join(format!("item_{i}.bin"));
+      std::fs::write(&p, b"x").expect("write regular cache file");
+    }
+
+    SessionManager::prune_media_cache_dir(&temp_dir);
+    assert!(!off_path.exists(), "off-* 文件不再豁免清理，超限且过期时应一并回收");
     let _ = std::fs::remove_dir_all(&temp_dir);
   }
 
