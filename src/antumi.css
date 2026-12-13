@@ -2209,3 +2209,70 @@ button.ext-dsh-plugin-row:focus-visible {
 .cue-login-picker.is-collapsed > .cue-login-picker-head {
   padding-top: 6px;
 }
+
+/* 手机遥控（局域网遥控）设置面板 */
+.mobile-control-card .mobile-pair-panel {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  padding: 10px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--surface, rgba(255, 255, 255, 0.03));
+}
+
+.mobile-control-card .mobile-pair-qr {
+  flex: 0 0 auto;
+  width: 132px;
+  height: 132px;
+  padding: 6px;
+  border-radius: 8px;
+  background: #ffffff;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.mobile-control-card .mobile-pair-qr svg {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+.mobile-control-card .mobile-pair-info {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.mobile-control-card .mobile-pair-link-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.mobile-control-card .mobile-pair-link-row .modal-input {
+  flex: 1;
+  min-width: 140px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 12px;
+}
+
+.mobile-control-card .modal-hint code {
+  font-size: 11.5px;
+  word-break: break-all;
+}
+
+@media (max-width: 560px) {
+  .mobile-control-card .mobile-pair-panel {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .mobile-control-card .mobile-pair-qr {
+    align-self: center;
+  }
+}

@@ -7,6 +7,8 @@ mod group_orchestrator;
 mod group_transport;
 #[cfg(desktop)]
 mod im_channel;
+#[cfg(desktop)]
+mod mobile_bridge;
 mod note_agent;
 mod platform;
 mod protocol_client;
@@ -34,7 +36,7 @@ use site_adapters::SiteAdaptersSnapshot;
 use storage::{
   AccountKey, BrowserBridgeStatus, ExternalAgentKind, GroupMemberRole, GroupSharedSkill,
   GroupWorkflowMode, ImChannelConfig, ImChannelRuntimeStatus, ImWechatQrPollResult,
-  ImWechatQrStartResult, SubscriptionNode,
+  ImWechatQrStartResult, MobileControlStartResult, MobileControlStatus, SubscriptionNode,
 };
 use sync_bundle::{
   CloudSyncConfigQrResult, CloudSyncPushResult, CloudSyncRequestConfig, CloudSyncTestResult,
@@ -1485,6 +1487,69 @@ async fn open_browser_extension_dir(
   }
 }
 
+#[tauri::command]
+async fn mobile_control_status(
+  app: AppHandle,
+  webview: tauri::Webview,
+) -> Result<MobileControlStatus, String> {
+  if webview.label() != "manager" {
+    return Err("仅账号管理页可以查看手机遥控状态".to_string());
+  }
+  #[cfg(desktop)]
+  {
+    Ok(mobile_bridge::status(&app))
+  }
+  #[cfg(not(desktop))]
+  {
+    let _ = app;
+    Err("手机遥控仅支持桌面端".to_string())
+  }
+}
+
+#[tauri::command]
+async fn mobile_control_start(
+  app: AppHandle,
+  mgr: State<'_, Arc<SessionManager>>,
+  webview: tauri::Webview,
+  port: Option<u16>,
+  regenerate_token: Option<bool>,
+) -> Result<MobileControlStartResult, String> {
+  if webview.label() != "manager" {
+    return Err("仅账号管理页可以启用手机遥控".to_string());
+  }
+  #[cfg(desktop)]
+  {
+    let mgr_arc: Arc<SessionManager> = (*mgr).clone();
+    mobile_bridge::start(app, mgr_arc, port, regenerate_token.unwrap_or(false)).await
+  }
+  #[cfg(not(desktop))]
+  {
+    let _ = (app, mgr, port, regenerate_token);
+    Err("手机遥控仅支持桌面端".to_string())
+  }
+}
+
+#[tauri::command]
+async fn mobile_control_stop(
+  app: AppHandle,
+  mgr: State<'_, Arc<SessionManager>>,
+  webview: tauri::Webview,
+) -> Result<MobileControlStatus, String> {
+  if webview.label() != "manager" {
+    return Err("仅账号管理页可以停用手机遥控".to_string());
+  }
+  #[cfg(desktop)]
+  {
+    let mgr_arc: Arc<SessionManager> = (*mgr).clone();
+    mobile_bridge::stop(app, mgr_arc).await
+  }
+  #[cfg(not(desktop))]
+  {
+    let _ = (app, mgr);
+    Err("手机遥控仅支持桌面端".to_string())
+  }
+}
+
 #[derive(serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 struct ImChannelSaveResponse {
@@ -2675,6 +2740,15 @@ pub fn run() {
       let app_for_boot = app.handle().clone();
       let mgr_for_boot = Arc::clone(&session_mgr);
       #[cfg(desktop)]
+      {
+        // 手机遥控默认关闭；只有上次手动启用过才会在启动时恢复监听。
+        let app_for_mobile_ctl = app.handle().clone();
+        let mgr_for_mobile_ctl = Arc::clone(&session_mgr);
+        tauri::async_runtime::spawn(async move {
+          mobile_bridge::autostart(app_for_mobile_ctl, mgr_for_mobile_ctl).await;
+        });
+      }
+      #[cfg(desktop)]
       if matches!(
         std::env::var("MAAM_PROTOCOL_SMOKE_TEST").as_deref(),
         Ok("1") | Ok("cue")
@@ -2842,6 +2916,9 @@ pub fn run() {
       get_browser_bridge_status,
       update_browser_bridge_config,
       open_browser_extension_dir,
+      mobile_control_start,
+      mobile_control_stop,
+      mobile_control_status,
       get_im_channel_statuses,
       save_im_channel,
       delete_im_channel,

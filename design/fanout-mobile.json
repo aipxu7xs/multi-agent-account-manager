@@ -1,0 +1,19 @@
+[
+  {
+    "id": "mobile-control",
+    "brief": "design/task-mobile-control.md",
+    "files": [
+      "src-tauri/src/mobile_bridge.rs", "src-tauri/src/lib.rs", "src-tauri/build.rs",
+      "src-tauri/capabilities/manager.json", "src-tauri/src/storage.rs",
+      "src/main.ts", "src/antumi.css", "src/locales/en.ts"
+    ],
+    "constraints": [
+      "照 browser_bridge.rs 的结构用裸 TcpListener，不要引入 axum/hyper",
+      "服务默认关闭，未启用时绝不能监听端口",
+      "/api/state 只返回白名单字段，绝不整份 snapshot",
+      "三个命令必须三处登记齐全（build.rs / capabilities / lib.rs）",
+      "切号和发消息必须复用 SessionManager 既有方法，不要新写一套",
+      "不要改 browser_bridge.rs 的现有逻辑"
+    ]
+  }
+]

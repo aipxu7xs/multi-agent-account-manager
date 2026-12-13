@@ -266,6 +266,55 @@ pub struct BrowserBridgeStatus {
   pub extension_dir: Option<String>,
 }
 
+/// 手机遥控（局域网遥控）默认端口，默认关闭，必须由用户手动启用。
+pub const DEFAULT_MOBILE_CONTROL_PORT: u16 = 17870;
+
+fn default_mobile_control_port() -> u16 {
+  DEFAULT_MOBILE_CONTROL_PORT
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MobileControlConfig {
+  #[serde(default)]
+  pub enabled: bool,
+  #[serde(default = "default_mobile_control_port")]
+  pub port: u16,
+  #[serde(default)]
+  pub token: String,
+}
+
+impl Default for MobileControlConfig {
+  fn default() -> Self {
+    Self {
+      enabled: false,
+      port: DEFAULT_MOBILE_CONTROL_PORT,
+      token: String::new(),
+    }
+  }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MobileControlStatus {
+  pub enabled: bool,
+  pub running: bool,
+  pub port: u16,
+  pub urls: Vec<String>,
+  pub connected_devices: usize,
+  pub qr_svg: Option<String>,
+  pub last_error: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MobileControlStartResult {
+  pub port: u16,
+  pub token: String,
+  pub urls: Vec<String>,
+  pub qr_svg: Option<String>,
+}
+
 pub const DEFAULT_WECHAT_ILINK_BASE_URL: &str = "https://ilinkai.weixin.qq.com";
 
 fn default_wechat_ilink_base_url() -> String {

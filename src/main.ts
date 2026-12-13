@@ -80,6 +80,25 @@ import type {
   UpdateProgressEvent,
 } from "./types";
 
+/** 手机遥控（局域网遥控）运行状态，字段与后端 storage::MobileControlStatus 对齐。 */
+type MobileControlStatus = {
+  enabled: boolean;
+  running: boolean;
+  port: number;
+  urls: string[];
+  connectedDevices: number;
+  qrSvg: string | null;
+  lastError: string | null;
+};
+
+/** 手机遥控启动结果，字段与后端 storage::MobileControlStartResult 对齐。 */
+type MobileControlStartResult = {
+  port: number;
+  token: string;
+  urls: string[];
+  qrSvg: string | null;
+};
+
 type AccountDraft = {
   draft: string;
   proxyDraft: string;
@@ -334,6 +353,11 @@ type ModalMode =
       bridgeStatus?: BrowserBridgeStatus | null;
       bridgeSaving?: boolean;
       bridgeMessage?: string | null;
+      mobileEnabled: boolean;
+      mobilePort: number;
+      mobileStatus?: MobileControlStatus | null;
+      mobileSaving?: boolean;
+      mobileMessage?: string | null;
       imStatuses?: ImChannelRuntimeStatus[];
       imEditing?: ImChannelConfig | null;
       imSaving?: boolean;
@@ -7627,6 +7651,77 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
       </div>
     `;
 
+    const mobileControlCardHtml = !isMobile
+      ? (() => {
+          const st = modal.mobileStatus;
+          const badgeCls = st?.running ? "ok" : st?.lastError ? "err" : "";
+          const badgeTxt = st?.running
+            ? t("监听中 · {0} 台设备已连接", st.connectedDevices)
+            : st?.lastError
+              ? t("启动失败")
+              : st?.enabled
+                ? t("已启用")
+                : t("未启用");
+          const disabled = saving || Boolean(modal.mobileSaving);
+          const pairingUrls = st?.running ? st.urls.filter(Boolean) : [];
+          const primaryUrl = pairingUrls[0] ?? "";
+          const qrSvg = st?.running && st.qrSvg ? st.qrSvg : "";
+          return `
+      <div class="setting-field bridge-settings-card mobile-control-card">
+        <div class="setting-field-head">
+          <span class="modal-desc">${tHtml("手机遥控（同一局域网用手机看账号 / 切号 / 发消息）")}</span>
+          <span class="shortcut-status-pill ${badgeCls}" title="${escapeHtml(tBackend(st?.lastError ?? ""))}">${escapeHtml(badgeTxt)}</span>
+        </div>
+        <label class="setting-row" for="modal-mobile-enabled-checkbox">
+          <span class="setting-label">${tHtml("启用手机遥控（默认关闭，未启用时不会监听任何端口）")}</span>
+          <input id="modal-mobile-enabled-checkbox" class="setting-checkbox" type="checkbox" ${modal.mobileEnabled ? "checked" : ""} ${disabled ? "disabled" : ""} />
+        </label>
+        <div class="bridge-grid">
+          <div>
+            <label class="bridge-sub-label" for="modal-mobile-port-input">${tHtml("监听端口（1024–65535）")}</label>
+            <input id="modal-mobile-port-input" class="modal-input" type="number" min="1024" max="65535" value="${escapeHtml(String(modal.mobilePort))}" ${disabled ? "disabled" : ""} />
+          </div>
+        </div>
+        <div class="bridge-actions-row">
+          <button id="modal-mobile-apply-btn" class="btn mini-test-btn primary" type="button" ${disabled ? "disabled" : ""}>${
+            modal.mobileSaving
+              ? t("处理中...")
+              : modal.mobileEnabled
+                ? t("启用并生成配对链接")
+                : t("保存并停用")
+          }</button>
+          <button id="modal-mobile-reset-token-btn" class="btn mini-test-btn" type="button" ${disabled ? "disabled" : ""}>${tHtml("重置配对码")}</button>
+        </div>
+        ${
+          primaryUrl
+            ? `<div class="mobile-pair-panel">
+          <div class="mobile-pair-qr">${qrSvg.startsWith("<svg") ? qrSvg : ""}</div>
+          <div class="mobile-pair-info">
+            <span class="bridge-sub-label">${tHtml("手机扫码或复制链接打开（首次访问后手机会记住会话）")}</span>
+            <div class="mobile-pair-link-row">
+              <input id="modal-mobile-pair-link-input" class="modal-input" type="text" readonly value="${escapeHtml(primaryUrl)}" />
+              <button id="modal-mobile-copy-link-btn" class="btn mini-test-btn" type="button">${tHtml("复制链接")}</button>
+            </div>
+            ${
+              pairingUrls.length > 1
+                ? `<div class="modal-hint">${tHtml("其它网卡地址：")}${pairingUrls
+                    .slice(1)
+                    .map((url) => `<code>${escapeHtml(url)}</code>`)
+                    .join(" · ")}</div>`
+                : ""
+            }
+          </div>
+        </div>`
+            : `<div class="modal-hint">${tHtml("启用后这里会显示配对链接与二维码；手机与电脑需在同一局域网。")}</div>`
+        }
+        ${st?.lastError ? `<div class="modal-hint error-hint">${escapeHtml(tBackend(st.lastError))}</div>` : ""}
+        ${modal.mobileMessage ? `<div class="modal-hint ok-hint">${escapeHtml(tBackend(modal.mobileMessage))}</div>` : ""}
+        <div class="modal-hint">${tHtml("链路只走局域网直连，不经过云端；停用后端口立即释放，手机端会话随之失效。")}</div>
+      </div>
+      `;
+        })()
+      : "";
+
     const integrationsTabHtml = !isMobile
       ? `
       <div class="setting-field bridge-settings-card">
@@ -7685,6 +7780,7 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
           "<code>browser-extension</code>"
         )}</div>
       </div>
+      ${mobileControlCardHtml}
       ${renderImChannelsSettingsCard(modal, state)}
       `
       : "";
@@ -12736,6 +12832,7 @@ function render(): void {
     "modal-sync-interval-input",
     "modal-bridge-port-input",
     "modal-bridge-steps-input",
+    "modal-mobile-port-input",
     "modal-im-name-input",
     "modal-im-whitelist-input",
     "modal-im-wx-url-input",
@@ -14853,6 +14950,11 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
       bridgeStatus: null,
       bridgeSaving: false,
       bridgeMessage: null,
+      mobileEnabled: false,
+      mobilePort: 17870,
+      mobileStatus: null,
+      mobileSaving: false,
+      mobileMessage: null,
       imStatuses: [],
       imEditing: null,
       imSaving: false,
@@ -14882,6 +14984,16 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
         .then((st) => {
           if (modal === openingModal && modal.kind === "settings") {
             modal.bridgeStatus = st;
+            render();
+          }
+        })
+        .catch(() => {});
+      invoke<MobileControlStatus>("mobile_control_status")
+        .then((st) => {
+          if (modal === openingModal && modal.kind === "settings") {
+            modal.mobileStatus = st;
+            modal.mobileEnabled = st.enabled;
+            modal.mobilePort = st.port >= 1024 ? st.port : 17870;
             render();
           }
         })
@@ -18320,6 +18432,73 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
         render();
       }
     }
+  });
+
+  const applyMobileControl = async (regenerateToken: boolean) => {
+    const cur = modal;
+    if (cur.kind !== "settings" || cur.mobileSaving) return;
+    cur.mobileSaving = true;
+    cur.mobileMessage = null;
+    cur.error = undefined;
+    render();
+    try {
+      if (cur.mobileEnabled) {
+        const port = Math.min(65535, Math.max(1024, Math.trunc(cur.mobilePort || 17870)));
+        const res = await invoke<MobileControlStartResult>("mobile_control_start", {
+          port,
+          regenerateToken,
+        });
+        const st = await invoke<MobileControlStatus>("mobile_control_status");
+        if (modal === cur) {
+          cur.mobileStatus = st;
+          cur.mobilePort = res.port;
+          cur.mobileMessage = regenerateToken
+            ? t("配对码已重置，旧的配对链接立即失效")
+            : t("手机遥控已启用，请用手机扫描二维码");
+        }
+      } else {
+        const st = await invoke<MobileControlStatus>("mobile_control_stop");
+        if (modal === cur) {
+          cur.mobileStatus = st;
+          cur.mobileMessage = t("手机遥控已停用");
+        }
+      }
+    } catch (err) {
+      if (modal === cur) {
+        cur.error = String(err);
+      }
+    } finally {
+      if (modal === cur) {
+        cur.mobileSaving = false;
+        render();
+      }
+    }
+  };
+
+  document.querySelector<HTMLInputElement>("#modal-mobile-enabled-checkbox")?.addEventListener(
+    "change",
+    (ev) => {
+      if (modal.kind === "settings") {
+        modal.mobileEnabled = (ev.currentTarget as HTMLInputElement).checked;
+      }
+    }
+  );
+  document.querySelector<HTMLInputElement>("#modal-mobile-port-input")?.addEventListener("input", (ev) => {
+    if (modal.kind === "settings") {
+      const parsed = Number.parseInt((ev.currentTarget as HTMLInputElement).value, 10);
+      if (Number.isFinite(parsed)) modal.mobilePort = parsed;
+    }
+  });
+  document.querySelector("#modal-mobile-apply-btn")?.addEventListener("click", () => {
+    void applyMobileControl(false);
+  });
+  document.querySelector("#modal-mobile-reset-token-btn")?.addEventListener("click", () => {
+    if (modal.kind === "settings") modal.mobileEnabled = true;
+    void applyMobileControl(true);
+  });
+  document.querySelector("#modal-mobile-copy-link-btn")?.addEventListener("click", (ev) => {
+    const input = document.querySelector<HTMLInputElement>("#modal-mobile-pair-link-input");
+    void copyTextWithFlash(input?.value ?? "", ev.currentTarget as HTMLElement);
   });
 
   bindImChannelEvents();

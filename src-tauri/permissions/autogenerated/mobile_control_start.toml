@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-mobile-control-start"
+description = "Enables the mobile_control_start command without any pre-configured scope."
+commands.allow = ["mobile_control_start"]
+
+[[permission]]
+identifier = "deny-mobile-control-start"
+description = "Denies the mobile_control_start command without any pre-configured scope."
+commands.deny = ["mobile_control_start"]
