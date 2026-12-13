@@ -5917,7 +5917,7 @@ function renderDesktopStageArea(
     const modeHtml = supportsLightweight
       ? `
         <div class="wx-mode-seg" role="group" aria-label="${tHtml("对话模式切换")}">
-          <button class="wx-mode-opt" data-provider-id="${escapeHtml(activeAcc.providerId)}" data-toggle-lightweight-uuid="${escapeHtml(activeAcc.uuid)}" data-lightweight-enabled="0" title="${tHtml("切换到轻量原生协议对话")}" type="button">${tHtml("⚡ 协议")}</button>
+          <button class="wx-mode-opt" data-provider-id="${escapeHtml(activeAcc.providerId)}" data-toggle-lightweight-uuid="${escapeHtml(activeAcc.uuid)}" data-lightweight-enabled="0" title="${tHtml("切换到轻量原生协议对话（支持控制电脑）")}" type="button">${tHtml("⚡ 协议")}</button>
           <span class="wx-mode-opt active">${tHtml("网页")}</span>
         </div>
       `
@@ -9161,6 +9161,7 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
         <input id="cu-enabled-checkbox" class="setting-checkbox" type="checkbox" ${bModal.cuEnabledDraft ? "checked" : ""} ${saving ? "disabled" : ""} />
         <span>${tHtml("允许 user 中的 AI 助手控制当前电脑（Muse / Hark / Cue / 内置大脑均可用，无需强制配置大脑）")}</span>
       </label>
+      <div class="modal-hint">${tHtml("提示：Muse / Hark 单聊需在顶栏点击「⚡ 协议」切换为原生协议对话（或在群聊中 @调用）；网页隔离模式仅浏览原网页，不会执行控电脑指令。")}</div>
       <label class="modal-check-row">
         <input id="cu-remote-control-checkbox" class="setting-checkbox" type="checkbox" ${bModal.cuAllowRemoteControlDraft ? "checked" : ""} ${saving ? "disabled" : ""} />
         <span>${tHtml("允许已同步设备远程控制本机（默认关闭，需登录自建实时同步，端到端加密）")}</span>

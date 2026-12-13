@@ -616,6 +616,7 @@ mod desktop_impl {
   #[link(name = "CoreGraphics", kind = "framework")]
   extern "C" {
     fn CGPreflightScreenCaptureAccess() -> bool;
+    fn CGRequestScreenCaptureAccess() -> bool;
   }
 
   #[cfg(target_os = "macos")]
@@ -650,6 +651,9 @@ mod desktop_impl {
     {
       let url = match kind {
         "screen" | "screen_recording" => {
+          unsafe {
+            let _ = CGRequestScreenCaptureAccess();
+          }
           "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture"
         }
         _ => "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility",

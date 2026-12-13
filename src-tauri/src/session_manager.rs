@@ -13872,6 +13872,24 @@ impl SessionManager {
     }
   }
 
+  /// Muse / 小豆原生协议每次请求都是无状态新会话，桌面控制第 2+ 步回传截图与执行结果时
+  /// 必须带上用户的原始任务目标和近期步骤，否则模型会丢失本轮要完成的桌面任务。
+  #[cfg(any(desktop, test))]
+  fn build_stateless_desktop_followup_prompt(
+    messages: &[GroupChatMessage],
+    orig_content: &str,
+    followup_prompt: &str,
+  ) -> String {
+    let body = Self::build_muse_direct_prompt(messages, followup_prompt)
+      .unwrap_or_else(|| followup_prompt.to_string());
+    let orig_trim = orig_content.trim();
+    if orig_trim.is_empty() {
+      return body;
+    }
+    let orig_snip: String = orig_trim.chars().take(1200).collect();
+    format!("[用户原始桌面任务]\n{orig_snip}\n\n{body}")
+  }
+
   pub async fn refresh_lightweight_account_status(
     self: &Arc<Self>,
     app: &AppHandle,
@@ -18127,30 +18145,34 @@ impl SessionManager {
         note_actions: Vec::new(),
         reply_to_id: None,
       };
-      let (bound_thread_url, last_remote_event_id) =
+      let (target_msgs, bound_thread_url, last_remote_event_id) =
         if chat.messages.iter().any(|m| m.id == assistant_msg_id) {
-          chat.messages.push(new_msg);
-          (chat.thread_url.clone(), chat.last_remote_event_id.clone())
+          (&mut chat.messages, chat.thread_url.clone(), chat.last_remote_event_id.clone())
         } else if let Some(topic) = chat
           .archived_topics
           .iter_mut()
           .find(|t| t.messages.iter().any(|m| m.id == assistant_msg_id))
         {
-          topic.messages.push(new_msg);
-          (topic.thread_url.clone(), topic.last_remote_event_id.clone())
+          (&mut topic.messages, topic.thread_url.clone(), topic.last_remote_event_id.clone())
         } else {
-          chat.messages.push(new_msg);
-          (chat.thread_url.clone(), chat.last_remote_event_id.clone())
+          (&mut chat.messages, chat.thread_url.clone(), chat.last_remote_event_id.clone())
+        };
+      target_msgs.push(new_msg);
+      let followup_body =
+        if bound_thread_url.is_none() && (key.provider_id.is_muse() || key.provider_id.is_xiaodou()) {
+          Self::build_stateless_desktop_followup_prompt(target_msgs, orig_content, &followup_prompt)
+        } else {
+          followup_prompt
         };
       if save_store_atomic(&locked.store_path, &locked.store).is_err() {
         return;
       }
-      (followup_id, bound_thread_url, last_remote_event_id, Self::snapshot_from_locked(&locked))
+      (followup_id, bound_thread_url, last_remote_event_id, Self::snapshot_from_locked(&locked), followup_body)
     };
 
     self.emit_snapshot(app, &prep.3);
     let cu_prefix = crate::desktop_tools::build_desktop_control_prompt();
-    let full_followup = format!("{cu_prefix}\n\n{followup_prompt}");
+    let full_followup = format!("{cu_prefix}\n\n{}", prep.4);
     self.dispatch_direct_turn(
       app,
       key.clone(),
@@ -39494,6 +39516,63 @@ mod tests {
       vec![img],
     ));
     assert_eq!(img_only.media.len(), 1);
+  }
+
+  #[test]
+  fn stateless_desktop_followup_keeps_original_task_and_history() {
+    let user_msg = GroupChatMessage {
+      id: "u1".to_string(),
+      role: "user".to_string(),
+      sender: None,
+      sender_name: "用户".to_string(),
+      content: "帮我截图看桌面并打开备忘录".to_string(),
+      created_at_ms: 10,
+      status: GroupReplyStatus::Done,
+      targets: Vec::new(),
+      error: None,
+      stage_label: None,
+      hop_depth: 0,
+      auto_routed_channel: None,
+      media: Vec::new(),
+      pending_approval: None,
+      remote_id: None,
+      note_actions: Vec::new(),
+      reply_to_id: None,
+    };
+    let step1_msg = GroupChatMessage {
+      id: "a1".to_string(),
+      role: "assistant".to_string(),
+      sender: None,
+      sender_name: "主号".to_string(),
+      content: "好的，我先截图查看屏幕：\n```diehao-desktop\n{\"tool\":\"desktop_screenshot\",\"args\":{}}\n```".to_string(),
+      created_at_ms: 20,
+      status: GroupReplyStatus::Done,
+      targets: Vec::new(),
+      error: None,
+      stage_label: None,
+      hop_depth: 0,
+      auto_routed_channel: None,
+      media: Vec::new(),
+      pending_approval: None,
+      remote_id: None,
+      note_actions: Vec::new(),
+      reply_to_id: None,
+    };
+    let pending_step2 = GroupChatMessage {
+      id: "a2".to_string(),
+      status: GroupReplyStatus::Sending,
+      content: String::new(),
+      ..step1_msg.clone()
+    };
+
+    let out = SessionManager::build_stateless_desktop_followup_prompt(
+      &[user_msg, step1_msg, pending_step2],
+      "帮我截图看桌面并打开备忘录",
+      "[本机桌面控制执行结果]\n{\"logicalWidth\":1440}",
+    );
+    assert!(out.contains("[用户原始桌面任务]\n帮我截图看桌面并打开备忘录"));
+    assert!(out.contains("desktop_screenshot"));
+    assert!(out.contains("[本机桌面控制执行结果]"));
   }
 
   // ---- cue-fix-c：token 落盘 / 回退 / 清理 ----

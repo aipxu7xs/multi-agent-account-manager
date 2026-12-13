@@ -1422,6 +1422,8 @@ export const english = {
   "例如 gpt-4o / claude-sonnet-4 / qwen2.5vl:7b": "e.g. gpt-4o / claude-sonnet-4 / qwen2.5vl:7b",
   "支持视觉识图 (Vision · 控电脑截屏识图必需)": "Supports Vision (required for screen understanding)",
   "允许 user 中的 AI 助手控制当前电脑（Muse / Hark / Cue / 内置大脑均可用，无需强制配置大脑）": "Allow AI assistants in user to control this computer (Muse / Hark / Cue / Built-in Brain, no Brain required)",
+  "提示：Muse / Hark 单聊需在顶栏点击「⚡ 协议」切换为原生协议对话（或在群聊中 @调用）；网页隔离模式仅浏览原网页，不会执行控电脑指令。": "Tip: In Muse / Hark direct chat, click \"⚡ Direct\" in the top bar (or @mention them in a group chat). Isolated WebView mode browses the web page directly and will not run desktop control.",
+  "切换到轻量原生协议对话（支持控制电脑）": "Switch to lightweight direct chat (supports desktop control)",
   "急停快捷键：Cmd/Ctrl+Shift+Esc（执行中可随时一键中止）": "Emergency stop shortcut: Cmd/Ctrl+Shift+Esc",
   "开始单聊": "Start Chat",
   "其他外部 API/CLI →": "Other API / CLI →",
