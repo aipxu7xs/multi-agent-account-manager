@@ -724,6 +724,7 @@ export const english = {
   "需重新授权": "Sign in again",
   "生成图片": "Generated image",
   "查看附件": "View attachment",
+  "媒体缓存不可用": "Media cache unavailable",
   "已建立连接，正在思考…": "Connected. Thinking…",
   "正在输入回复内容…": "Writing a reply…",
   "切回网页端处理": "Open web view",

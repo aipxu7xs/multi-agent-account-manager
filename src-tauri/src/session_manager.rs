@@ -5992,7 +5992,37 @@ pub struct SessionManager {
 impl SessionManager {
   pub fn new(app_data_dir: PathBuf) -> Self {
     let store_path = app_data_dir.join("accounts.json");
-    let loaded = load_or_migrate_store(&store_path);
+    let mut loaded = load_or_migrate_store(&store_path);
+    // 一次性瘦身：旧版本把整张图（每条消息可达 42 MB base64）直接写进 accounts.json，
+    // 导致文件涨到 351 MB，之后每次状态变化都要写 300+ MB。
+    // 这里在加载后立刻把大块内联媒体外置到 media_cache/，并马上回写一次。
+    // 幂等：已经是 local_path 引用的项不会被再次处理。
+    // 有 UUID 归属冲突时不动文件（那时用户还停在管理页，不替用户做决定）。
+    let media_cache_dir = app_data_dir.join("media_cache");
+    if loaded.conflicts.is_empty() {
+      let offload_stats =
+        crate::storage::offload_inline_media_to_cache(&mut loaded.store, &media_cache_dir);
+      if offload_stats.changed() {
+        eprintln!(
+          "[media-offload] startup {} dir={}",
+          offload_stats.summary(),
+          media_cache_dir.display()
+        );
+        match save_store_atomic(&store_path, &loaded.store) {
+          Ok(()) => eprintln!("[media-offload] startup save-ok path={}", store_path.display()),
+          Err(err) => eprintln!(
+            "[media-offload] startup save-failed path={} err={err} —— 内存已迁移，下次状态变化会重试",
+            store_path.display()
+          ),
+        }
+      }
+      if offload_stats.failed > 0 {
+        eprintln!(
+          "[media-offload] startup failures={} —— 这些项保留原 url，不丢数据",
+          offload_stats.failed
+        );
+      }
+    }
     crate::providers::sync_custom_providers(&loaded.store.custom_providers);
     let initial_minimize = loaded.store.settings.minimize_to_tray;
     let initial_auto_approve = loaded.store.settings.auto_approve;
@@ -10400,6 +10430,12 @@ impl SessionManager {
   /// 随快照全量推给 WebView 后 JS 堆膨胀到 1.5 GB —— 主界面直接卡死。
   const SNAPSHOT_MAX_INLINE_MEDIA_CHARS: usize = 256 * 1024;
 
+  /// 已落盘（有 `local_path`）的媒体在快照里保留内联的上限。
+  ///
+  /// 和 storage 的落盘阈值（64 KB）对齐：超过它的内联副本磁盘上已经有了，
+  /// 再推给 WebView 纯属浪费 —— 前端按 `local_path` 走 `load_cached_media` 懒加载。
+  const SNAPSHOT_MAX_INLINE_MEDIA_CHARS_WITH_LOCAL: usize = 64 * 1024;
+
   fn trim_media_for_snapshot(
     media: &[crate::storage::GroupMediaAttachment],
   ) -> Vec<crate::storage::GroupMediaAttachment> {
@@ -10407,8 +10443,19 @@ impl SessionManager {
       .iter()
       .map(|item| {
         let mut out = item.clone();
-        if out.url.len() > Self::SNAPSHOT_MAX_INLINE_MEDIA_CHARS {
-          // 只丢掉内联数据本身，保留类型 / 文件名，界面仍能显示占位与名称。
+        // local_path 一定要保留：前端靠它 invoke("load_cached_media") 把图取回来。
+        let has_local = out
+          .local_path
+          .as_deref()
+          .map(str::trim)
+          .is_some_and(|p| !p.is_empty());
+        let limit = if has_local {
+          Self::SNAPSHOT_MAX_INLINE_MEDIA_CHARS_WITH_LOCAL
+        } else {
+          Self::SNAPSHOT_MAX_INLINE_MEDIA_CHARS
+        };
+        if out.url.len() > limit {
+          // 只丢掉内联数据本身，保留类型 / 文件名 / local_path，界面仍能显示占位与名称。
           out.url = String::new();
           if out.size_bytes.is_none() {
             out.size_bytes = Some(item.url.len() as u64);
@@ -11489,6 +11536,10 @@ impl SessionManager {
     latest_event_id: Option<String>,
     only_assistant_push: bool,
   ) {
+    let media_cache_dir = {
+      let locked = self.inner.lock().await;
+      locked.app_data_dir.join("media_cache")
+    };
     let mut prepared = Vec::with_capacity(remote_msgs.len());
     for m in remote_msgs {
       let media = if !m.attachments.is_empty() {
@@ -11502,6 +11553,15 @@ impl SessionManager {
       } else {
         crate::protocol_client::extract_markdown_media(&m.content)
       };
+      // 新抓下来的图片是内联 base64（单张可达 12 MB），入库前就落盘：
+      // 这样内存里的 store 也只有 local_path，快照能把引用推给前端懒加载。
+      let mut media = media;
+      if !media.is_empty() {
+        let stats = crate::storage::offload_media_attachments(&mut media, &media_cache_dir);
+        if stats.changed() {
+          eprintln!("[media-offload] ingest-remote {}", stats.summary());
+        }
+      }
       prepared.push((m, media));
     }
 
@@ -29131,27 +29191,9 @@ impl SessionManager {
     }
   }
 
+  /// `data:<mime>;base64,...` → (mime, 字节)。实现落在 storage，媒体外置共用同一份解析。
   fn decode_data_url_bytes(raw_url: &str) -> Option<(String, Vec<u8>)> {
-    use base64::Engine as _;
-    let rest = raw_url.trim().strip_prefix("data:")?;
-    let (meta, payload) = rest.split_once(',')?;
-    if !meta.to_ascii_lowercase().contains(";base64") {
-      return None;
-    }
-    let mime = meta
-      .split(';')
-      .next()
-      .map(str::trim)
-      .filter(|s| !s.is_empty())
-      .unwrap_or("application/octet-stream")
-      .to_string();
-    if payload.len() > 28_000_000 {
-      return None;
-    }
-    let bytes = base64::engine::general_purpose::STANDARD
-      .decode(payload.trim())
-      .ok()?;
-    Some((mime, bytes))
+    crate::storage::decode_inline_base64_data_url(raw_url)
   }
 
   fn extract_utf8_text_preview(
@@ -29202,6 +29244,14 @@ impl SessionManager {
         continue;
       };
       if !meta.is_file() {
+        continue;
+      }
+      // `off-` 前缀是媒体外置后的**唯一副本**（store 里只有引用），不是可回收缓存。
+      if path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .is_some_and(|n| n.starts_with("off-"))
+      {
         continue;
       }
       let len = meta.len();
@@ -34085,6 +34135,60 @@ fn assign_webcontent_memory(
 mod tests {
   use super::*;
   use crate::storage::save_store_atomic;
+
+  /// 快照裁剪：大块内联数据清空，但 `local_path` 必须留着给前端懒加载。
+  #[test]
+  fn trim_media_for_snapshot_keeps_local_path() {
+    let big = format!("data:image/png;base64,{}", "A".repeat(300 * 1024));
+    let small = "data:image/png;base64,AAAA".to_string();
+    let media = vec![
+      crate::storage::GroupMediaAttachment {
+        kind: "image".to_string(),
+        url: big.clone(),
+        mime_type: Some("image/png".to_string()),
+        name: Some("big.png".to_string()),
+        local_path: Some("0123456789abcdef0123456789abcdef.png".to_string()),
+        text_preview: None,
+        size_bytes: Some(225 * 1024),
+        sync_blob_sha256: None,
+      },
+      crate::storage::GroupMediaAttachment {
+        kind: "image".to_string(),
+        url: big,
+        mime_type: Some("image/png".to_string()),
+        name: Some("orphan.png".to_string()),
+        local_path: None,
+        text_preview: None,
+        size_bytes: None,
+        sync_blob_sha256: None,
+      },
+      crate::storage::GroupMediaAttachment {
+        kind: "image".to_string(),
+        url: small.clone(),
+        mime_type: Some("image/png".to_string()),
+        name: Some("thumb.png".to_string()),
+        local_path: Some("thumb.png".to_string()),
+        text_preview: None,
+        size_bytes: None,
+        sync_blob_sha256: None,
+      },
+    ];
+
+    let trimmed = SessionManager::trim_media_for_snapshot(&media);
+
+    assert_eq!(trimmed.len(), media.len());
+    assert_eq!(trimmed[0].url, "", "超大内联数据不进快照");
+    assert_eq!(
+      trimmed[0].local_path.as_deref(),
+      Some("0123456789abcdef0123456789abcdef.png"),
+      "local_path 必须保留"
+    );
+    assert_eq!(trimmed[0].size_bytes, Some(225 * 1024));
+    assert_eq!(trimmed[1].url, "", "没有 local_path 的超大 data URI 也要清空");
+    assert!(trimmed[1].local_path.is_none());
+    assert_eq!(trimmed[1].size_bytes, Some(media[1].url.len() as u64));
+    assert_eq!(trimmed[2].url, small, "小缩略图继续内联，省一次 IPC");
+  }
 
   #[cfg(target_os = "macos")]
   #[test]

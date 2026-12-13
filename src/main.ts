@@ -694,39 +694,134 @@ async function getOrCreateMediaBlobUrl(cacheFile: string): Promise<string> {
   return blobUrl;
 }
 
+function applyMediaSrc(
+  el: HTMLImageElement | HTMLVideoElement | HTMLAudioElement,
+  src: string
+): void {
+  el.src = src;
+  if (el instanceof HTMLImageElement) {
+    el.style.display = "";
+    // 图到位了就把「文件名 + 尺寸」占位摘掉。
+    const holder = el.closest("button")?.querySelector<HTMLElement>("[data-cache-placeholder]");
+    holder?.remove();
+  }
+}
+
+/**
+ * 按需把一个 `data-cache-file` 元素填上 src。
+ *
+ * 已加载过的同一个 local_path 不会重复 invoke：`mediaObjectUrlCache` 命中直接复用 blob URL，
+ * 并发请求也由 `mediaLoadingPromises` 合并。
+ */
+async function hydrateMediaElement(el: HTMLElement): Promise<void> {
+  const cacheFile = el.dataset.cacheFile;
+  if (!cacheFile) return;
+  if (
+    !(
+      el instanceof HTMLImageElement ||
+      el instanceof HTMLVideoElement ||
+      el instanceof HTMLAudioElement
+    )
+  ) {
+    return;
+  }
+  if (el.getAttribute("src")) return;
+  const readyUrl = mediaObjectUrlCache.get(cacheFile);
+  if (readyUrl) {
+    applyMediaSrc(el, readyUrl);
+    return;
+  }
+  if (el.dataset.cacheLoading === "1") return;
+  el.dataset.cacheLoading = "1";
+  try {
+    const blobUrl = await getOrCreateMediaBlobUrl(cacheFile);
+    if (el.isConnected) {
+      applyMediaSrc(el, blobUrl);
+    }
+  } catch (err) {
+    console.warn("[media-cache] hydrate failed:", cacheFile, err);
+    if (el.isConnected) {
+      // 缓存文件没了（例如被清理）：保留占位并标一句提示，不再重试。
+      el.dataset.cacheFailed = "1";
+      const holder = el
+        .closest("button")
+        ?.querySelector<HTMLElement>("[data-cache-placeholder]");
+      if (holder && !holder.querySelector("[data-cache-failed-hint]")) {
+        const hint = document.createElement("span");
+        hint.dataset.cacheFailedHint = "1";
+        hint.style.opacity = "0.7";
+        hint.textContent = t("媒体缓存不可用");
+        holder.appendChild(hint);
+      }
+    }
+  } finally {
+    if (el.isConnected) {
+      delete el.dataset.cacheLoading;
+    }
+  }
+}
+
+const pendingMediaElements = new Set<HTMLElement>();
+let mediaHydrateObserver: IntersectionObserver | null = null;
+
+function ensureMediaHydrateObserver(): IntersectionObserver | null {
+  if (mediaHydrateObserver) return mediaHydrateObserver;
+  if (typeof IntersectionObserver === "undefined") return null;
+  mediaHydrateObserver = new IntersectionObserver(
+    (entries) => {
+      for (const entry of entries) {
+        if (!entry.isIntersecting) continue;
+        const el = entry.target as HTMLElement;
+        mediaHydrateObserver?.unobserve(el);
+        pendingMediaElements.delete(el);
+        void hydrateMediaElement(el);
+      }
+    },
+    { rootMargin: "320px 0px", threshold: 0 }
+  );
+  return mediaHydrateObserver;
+}
+
+/**
+ * 每次 render 都会整棵重建 DOM，这里只做「登记」：
+ * 已经读回来的直接填 src，其余的等滚动到可视区域（IntersectionObserver）才 invoke，
+ * 避免一次性把所有附件都读进内存。
+ */
 function hydrateCachedMediaElements(): void {
+  const observer = ensureMediaHydrateObserver();
   document.querySelectorAll<HTMLElement>("[data-cache-file]").forEach((el) => {
+    if (
+      !(
+        el instanceof HTMLImageElement ||
+        el instanceof HTMLVideoElement ||
+        el instanceof HTMLAudioElement
+      )
+    ) {
+      return;
+    }
     const cacheFile = el.dataset.cacheFile;
     if (!cacheFile) return;
-    if (
-      (el instanceof HTMLImageElement ||
-        el instanceof HTMLVideoElement ||
-        el instanceof HTMLAudioElement) &&
-      !el.getAttribute("src")
-    ) {
-      const readyUrl = mediaObjectUrlCache.get(cacheFile);
-      if (readyUrl) {
-        el.src = readyUrl;
-        return;
-      }
-      if (el.dataset.cacheLoading === "1") return;
-      el.dataset.cacheLoading = "1";
-      void getOrCreateMediaBlobUrl(cacheFile)
-        .then((blobUrl) => {
-          if (el.isConnected) {
-            el.src = blobUrl;
-          }
-        })
-        .catch((err) => {
-          console.warn("[media-cache] hydrate failed:", cacheFile, err);
-        })
-        .finally(() => {
-          if (el.isConnected) {
-            delete el.dataset.cacheLoading;
-          }
-        });
+    if (el.dataset.cacheFailed === "1") return;
+    const readyUrl = mediaObjectUrlCache.get(cacheFile);
+    if (readyUrl) {
+      applyMediaSrc(el, readyUrl);
+      return;
     }
+    if (el.getAttribute("src")) return;
+    if (!observer) {
+      void hydrateMediaElement(el);
+      return;
+    }
+    pendingMediaElements.add(el);
+    observer.observe(el);
   });
+  // 清掉上一轮已经被 innerHTML 换掉的节点，别让 observer 抓着废弃元素。
+  for (const el of pendingMediaElements) {
+    if (!el.isConnected) {
+      mediaHydrateObserver?.unobserve(el);
+      pendingMediaElements.delete(el);
+    }
+  }
 }
 
 function formatFileBytes(bytes?: number | null): string {
@@ -801,13 +896,27 @@ function renderMessageMediaHtml(
       const dimKey = m.localPath || m.url;
       const cachedDim = dimKey ? mediaImageDimensions.get(dimKey) : undefined;
       const dimAttrs = cachedDim
-        ? ` width="${cachedDim.width}" height="${cachedDim.height}" style="width:${cachedDim.width}px;height:${cachedDim.height}px"`
+        ? ` width="${cachedDim.width}" height="${cachedDim.height}"`
+        : "";
+      const dimStyle = cachedDim
+        ? `width:${cachedDim.width}px;height:${cachedDim.height}px;`
         : "";
 
       if (m.kind === "image") {
+        // url 已被落盘/裁剪清空、local_path 还没读回来时，先摆一个「文件名 + 尺寸」占位，
+        // 等 IntersectionObserver 触发 load_cached_media 后再把 src 填上（见 hydrateMediaElement）。
+        const needsPlaceholder = Boolean(m.localPath) && !imgSrc;
+        const placeholderHtml = needsPlaceholder
+          ? `<span class="group-media-img-ph" data-cache-placeholder="${safeCache}" style="display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;min-width:136px;min-height:80px;padding:10px 12px;box-sizing:border-box;border:1px dashed rgba(128,128,128,0.45);border-radius:10px;font-size:12px;line-height:1.35;color:rgba(128,128,128,0.95);text-align:center;word-break:break-all;">${safeName}${sizeStr ? `<span style="opacity:0.75;">${escapeHtml(sizeStr)}</span>` : ""}</span>`
+          : "";
+        const imgStyleAttr = needsPlaceholder
+          ? ` style="display:none;${dimStyle}"`
+          : dimStyle
+            ? ` style="${dimStyle}"`
+            : "";
         const imgTag = m.localPath
-          ? `<img class="group-media-img" ${imgSrc ? `src="${escapeHtml(imgSrc)}"` : ""} data-cache-file="${safeCache}" data-dim-key="${escapeHtml(dimKey)}"${dimAttrs} alt="${escapeHtml(m.name || t("生成图片"))}" />`
-          : `<img class="group-media-img" src="${safeUrl}" data-dim-key="${escapeHtml(dimKey)}"${dimAttrs} alt="${escapeHtml(m.name || t("生成图片"))}" />`;
+          ? `${placeholderHtml}<img class="group-media-img" ${imgSrc ? `src="${escapeHtml(imgSrc)}"` : ""} data-cache-file="${safeCache}" data-dim-key="${escapeHtml(dimKey)}"${dimAttrs}${imgStyleAttr} alt="${escapeHtml(m.name || t("生成图片"))}" />`
+          : `<img class="group-media-img" src="${safeUrl}" data-dim-key="${escapeHtml(dimKey)}"${dimAttrs}${imgStyleAttr} alt="${escapeHtml(m.name || t("生成图片"))}" />`;
         return `
           <div class="group-media-thumb-wrap">
             <button

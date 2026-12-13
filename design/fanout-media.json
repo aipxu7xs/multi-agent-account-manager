@@ -1,0 +1,16 @@
+[
+  {
+    "id": "media-offload",
+    "brief": "design/task-media-offload.md",
+    "files": ["src-tauri/src/session_manager.rs", "src-tauri/src/storage.rs",
+              "src/main.ts", "src/locales/en.ts"],
+    "constraints": [
+      "复用已有的 media_cache 目录与 local_path 字段，不要新建机制",
+      "迁移必须幂等：已是 local_path 引用的不再处理",
+      "写盘失败时保留原 url，宁可文件大也不丢数据",
+      "http(s) 链接的媒体一律不动",
+      "不要改 load_cached_media 的签名与鉴权",
+      "不要引入新依赖，哈希先查 Cargo.toml 里已有的 sha2"
+    ]
+  }
+]
