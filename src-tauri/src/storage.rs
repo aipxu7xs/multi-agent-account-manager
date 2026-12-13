@@ -2757,29 +2757,75 @@ fn store_has_inline_media_to_offload(store: &AccountsStoreFile) -> bool {
   })
 }
 
+/// 落盘视图：**不写 Cue 直聊的聊天记录**，只保留会话元数据。
+///
+/// 这些会话内容在 Cue/Manus 云端本来就有；本地存一份只会让 accounts.json
+/// 无限膨胀（实测涨到 351 MB，只有 3 条会话），拖慢每次保存、撑大备份导出。
+/// 内存里仍然保留完整消息用于当次会话显示，只是不落盘。
+///
+/// 逐字段构造（而不是 clone 后清空）是为了不把几百 MB 的消息先复制一遍。
+fn store_for_persist(store: &AccountsStoreFile) -> AccountsStoreFile {
+  AccountsStoreFile {
+    version: store.version,
+    accounts: store.accounts.clone(),
+    last_committed: store.last_committed.clone(),
+    pending_cleanup: store.pending_cleanup.clone(),
+    group_chats: store.group_chats.clone(),
+    external_agents: store.external_agents.clone(),
+    cue_direct_chats: store
+      .cue_direct_chats
+      .iter()
+      .map(|chat| CueDirectChatRecord {
+        provider_id: chat.provider_id.clone(),
+        account_uuid: chat.account_uuid.clone(),
+        thread_url: chat.thread_url.clone(),
+        last_remote_event_id: chat.last_remote_event_id.clone(),
+        active_topic_id: chat.active_topic_id.clone(),
+        active_topic_title: chat.active_topic_title.clone(),
+        archived_topics: chat
+          .archived_topics
+          .iter()
+          .map(|topic| DirectChatTopic {
+            id: topic.id.clone(),
+            title: topic.title.clone(),
+            thread_url: topic.thread_url.clone(),
+            last_remote_event_id: topic.last_remote_event_id.clone(),
+            updated_at_ms: topic.updated_at_ms,
+            messages: Vec::new(),
+          })
+          .collect(),
+        messages: Vec::new(),
+      })
+      .collect(),
+    proxy_pools: store.proxy_pools.clone(),
+    custom_providers: store.custom_providers.clone(),
+    prompt_templates: store.prompt_templates.clone(),
+    notes: store.notes.clone(),
+    settings: store.settings.clone(),
+  }
+}
+
 pub fn save_store_atomic(path: &Path, store: &AccountsStoreFile) -> Result<(), String> {
   if let Some(parent) = path.parent() {
     fs::create_dir_all(parent).map_err(|e| format!("创建配置目录失败: {e}"))?;
   }
   // 写入时兜底：不管调用方有没有先迁移，落盘的 JSON 里都不再出现大块 base64。
   // 仅当真的还有内联大媒体时才 clone 一次 store（正常情况下走零拷贝快路径）。
-  let mut offloaded: Option<AccountsStoreFile> = None;
-  if store_has_inline_media_to_offload(store) {
+  let mut persist_view = store_for_persist(store);
+  if store_has_inline_media_to_offload(&persist_view) {
     if let Some(parent) = path.parent() {
       let cache_dir = parent.join("media_cache");
-      let mut copy = store.clone();
-      let stats = offload_inline_media_to_cache(&mut copy, &cache_dir);
+      let stats = offload_inline_media_to_cache(&mut persist_view, &cache_dir);
       if stats.changed() {
         eprintln!(
           "[media-offload] save-store {} dir={}",
           stats.summary(),
           cache_dir.display()
         );
-        offloaded = Some(copy);
       }
     }
   }
-  let store = offloaded.as_ref().unwrap_or(store);
+  let store = &persist_view;
   let bytes = serde_json::to_vec_pretty(store).map_err(|e| format!("序列化配置失败: {e}"))?;
   let tmp_name = format!(
     ".accounts.json.tmp.{}",
