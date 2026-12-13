@@ -141,19 +141,19 @@
 .desktop-shell.wx-desktop .wx-rail {
   background: var(--bg);
   border-right: 1px solid var(--border);
-  padding: 0 0 12px;
-  gap: 4px;
+  padding: 0 0 8px;
+  gap: 2px;
 }
 
 .desktop-shell.wx-desktop .wx-rail-drag-spacer {
-  height: 26px;
-  flex: 0 0 26px;
+  height: 24px;
+  flex: 0 0 24px;
 }
 
 .desktop-shell.wx-desktop .wx-rail-brand {
-  width: 34px;
-  height: 34px;
-  margin: 2px auto 8px;
+  width: 32px;
+  height: 32px;
+  margin: 0 auto 4px;
   border-radius: var(--r-base);
   display: flex;
   align-items: center;
@@ -169,11 +169,16 @@
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 4px;
+  gap: 2px;
   padding: 0;
   flex: 1;
   min-height: 0;
   overflow-y: auto;
+  scrollbar-width: none;
+}
+
+.desktop-shell.wx-desktop .wx-rail-nav::-webkit-scrollbar {
+  display: none;
 }
 
 .desktop-shell.wx-desktop .wx-rail-btn,
@@ -181,12 +186,13 @@
   position: relative;
   width: 44px !important;
   max-width: 44px !important;
-  height: 44px !important;
-  min-height: 44px;
+  height: 38px !important;
+  min-height: 38px;
+  flex: 0 0 auto;
   flex-direction: column !important;
   align-items: center;
   justify-content: center;
-  gap: 3px !important;
+  gap: 2px !important;
   padding: 0 !important;
   border: 0 !important;
   border-radius: var(--r-base);
@@ -197,6 +203,11 @@
   line-height: 1.1;
   letter-spacing: 0.01em;
   transition: background 0.12s ease, color 0.12s ease;
+}
+
+.desktop-shell.wx-desktop .wx-rail-util-btn {
+  height: 34px !important;
+  min-height: 34px;
 }
 
 .desktop-shell.wx-desktop .wx-rail-btn > svg,
@@ -225,10 +236,11 @@
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 4px;
-  padding: 8px 0 0;
+  flex-shrink: 0;
+  gap: 2px;
+  padding: 6px 0 0;
   border-top: 1px solid var(--border);
-  margin-top: 4px;
+  margin-top: 2px;
 }
 
 .desktop-shell.wx-desktop .wx-badge-dot {
@@ -485,10 +497,12 @@
   flex: 0 0 var(--titlebar-height);
   background: var(--surface);
   border-bottom: 1px solid var(--border);
-  padding-right: 140px !important;
+  padding-right: 96px !important;
 }
 
 .desktop-shell.wx-desktop .wx-stage-title {
+  flex: 0 1 auto;
+  min-width: 24px;
   font-size: 13px;
   font-weight: 600;
   color: var(--text);
@@ -498,6 +512,7 @@
 .desktop-shell.wx-desktop .wx-stage-title-wrap {
   gap: 8px;
   min-width: 0;
+  overflow: hidden;
 }
 
 .desktop-shell.wx-desktop .wx-stage-route-pill,
