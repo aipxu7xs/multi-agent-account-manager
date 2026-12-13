@@ -1036,31 +1036,56 @@ fn extract_event_attachments(
   ev: &serde_json::Map<String, Value>,
 ) -> Vec<(String, Option<String>, Option<String>)> {
   let mut out = Vec::new();
-  let Some(atts) = ev.get("attachments").and_then(|v| v.as_array()) else {
-    return out;
-  };
-  for att in atts {
-    let url = att
+  let mut seen = HashSet::new();
+  let mut push_att = |obj: &serde_json::Map<String, Value>| {
+    let url = obj
       .get("publicUrl")
-      .or_else(|| att.get("url"))
+      .or_else(|| obj.get("url"))
+      .or_else(|| obj.get("fileUrl"))
+      .or_else(|| obj.get("downloadUrl"))
+      .or_else(|| obj.get("imageUrl"))
       .and_then(|v| v.as_str())
       .map(str::trim)
-      .filter(|s| s.starts_with("http://") || s.starts_with("https://"));
+      .filter(|s| {
+        s.starts_with("http://") || s.starts_with("https://") || s.starts_with("data:image/")
+      });
     if let Some(u) = url {
-      let name = att
-        .get("filename")
-        .or_else(|| att.get("fileName"))
-        .or_else(|| att.get("name"))
-        .and_then(|v| v.as_str())
-        .map(str::trim)
-        .map(ToString::to_string);
-      let mime = att
-        .get("mimeType")
-        .or_else(|| att.get("contentType"))
-        .and_then(|v| v.as_str())
-        .map(str::trim)
-        .map(ToString::to_string);
-      out.push((u.to_string(), mime, name));
+      if seen.insert(u.to_string()) {
+        let name = obj
+          .get("filename")
+          .or_else(|| obj.get("fileName"))
+          .or_else(|| obj.get("name"))
+          .and_then(|v| v.as_str())
+          .map(str::trim)
+          .filter(|s| !s.is_empty())
+          .map(ToString::to_string);
+        let mime = obj
+          .get("mimeType")
+          .or_else(|| obj.get("contentType"))
+          .and_then(|v| v.as_str())
+          .map(str::trim)
+          .filter(|s| !s.is_empty())
+          .map(ToString::to_string);
+        out.push((u.to_string(), mime, name));
+      }
+    }
+  };
+  if let Some(atts) = ev.get("attachments").and_then(|v| v.as_array()) {
+    for att in atts {
+      if let Some(obj) = att.as_object() {
+        push_att(obj);
+      }
+    }
+  }
+  if let Some(contents) = ev.get("contents").and_then(|v| v.as_array()) {
+    for item in contents {
+      let Some(obj) = item.as_object() else {
+        continue;
+      };
+      if obj.get("noRender").and_then(|v| v.as_bool()).unwrap_or(false) {
+        continue;
+      }
+      push_att(obj);
     }
   }
   out
@@ -2398,5 +2423,27 @@ mod tests {
     let summary = describe_cookie_header("cue_session_id=secret_a; session_id=secret_b");
     assert_eq!(summary, "count=2 names=[\"cue_session_id\", \"session_id\"] len=44");
     assert!(!summary.contains("secret"));
+  }
+
+  #[test]
+  fn extracts_attachments_from_fallback_fields_and_contents() {
+    let ev = serde_json::json!({
+      "type": "chat",
+      "attachments": [
+        { "imageUrl": "https://files.manus.im/gen1.png", "fileName": "gen1.png", "contentType": "image/png" },
+        { "downloadUrl": "https://cdn.example.com/report.pdf", "name": "report.pdf", "mimeType": "application/pdf" }
+      ],
+      "contents": [
+        { "type": "image", "publicUrl": "https://files.manus.im/gen2.png", "filename": "gen2.png" },
+        { "type": "image", "publicUrl": "https://files.manus.im/hidden.png", "noRender": true }
+      ]
+    });
+    let atts = extract_event_attachments(ev.as_object().unwrap());
+    assert_eq!(atts.len(), 3);
+    assert_eq!(atts[0].0, "https://files.manus.im/gen1.png");
+    assert_eq!(atts[0].1.as_deref(), Some("image/png"));
+    assert_eq!(atts[0].2.as_deref(), Some("gen1.png"));
+    assert_eq!(atts[1].0, "https://cdn.example.com/report.pdf");
+    assert_eq!(atts[2].0, "https://files.manus.im/gen2.png");
   }
 }

@@ -11505,6 +11505,40 @@ impl SessionManager {
     }
   }
 
+  fn should_skip_cue_remote_media_fetch(
+    existing_done: &HashMap<String, (usize, usize)>,
+    m: &crate::protocol_cue::CueRemoteMessage,
+  ) -> bool {
+    let Some(&(content_len, media_len)) = existing_done.get(&m.id) else {
+      return false;
+    };
+    let clean_len = m.content.trim().len();
+    clean_len <= content_len
+      && media_len >= m.attachments.len()
+      && (media_len > 0 || crate::protocol_client::extract_markdown_media(&m.content).is_empty())
+  }
+
+  fn merge_existing_done_remote_message(
+    existing: &mut GroupChatMessage,
+    clean_text: String,
+    media: Vec<GroupMediaAttachment>,
+  ) -> bool {
+    if existing.status != GroupReplyStatus::Done {
+      return false;
+    }
+    let text_grew = !clean_text.is_empty()
+      && clean_text != existing.content.trim()
+      && clean_text.len() >= existing.content.trim().len();
+    let media_grew = media.len() > existing.media.len();
+    if text_grew {
+      existing.content = clean_text;
+    }
+    if media_grew || (text_grew && !media.is_empty()) {
+      existing.media = media;
+    }
+    text_grew || media_grew
+  }
+
   async fn merge_cue_remote_messages(
     self: &Arc<Self>,
     app: &AppHandle,
@@ -11516,12 +11550,34 @@ impl SessionManager {
     latest_event_id: Option<String>,
     only_assistant_push: bool,
   ) {
-    let app_data_dir = {
+    let (app_data_dir, existing_done) = {
       let locked = self.inner.lock().await;
-      locked.app_data_dir.clone()
+      let done_map = locked
+        .store
+        .cue_direct_chats
+        .iter()
+        .find(|c| c.provider_id.as_ref().unwrap_or(&ProviderId::cue()) == &ProviderId::cue() && c.account_uuid == uuid)
+        .map(|chat| {
+          chat
+            .messages
+            .iter()
+            .filter(|lm| lm.status == GroupReplyStatus::Done)
+            .filter_map(|lm| {
+              lm.remote_id
+                .as_ref()
+                .map(|rid| (rid.clone(), (lm.content.trim().len(), lm.media.len())))
+            })
+            .collect::<HashMap<String, (usize, usize)>>()
+        })
+        .unwrap_or_default();
+      (locked.app_data_dir.clone(), done_map)
     };
     let mut prepared = Vec::with_capacity(remote_msgs.len());
     for m in remote_msgs {
+      if Self::should_skip_cue_remote_media_fetch(&existing_done, &m) {
+        prepared.push((m, Vec::new()));
+        continue;
+      }
       let media = if !m.attachments.is_empty() {
         crate::protocol_cue::convert_attachments_to_media(
           proxy_url,
@@ -11666,15 +11722,7 @@ impl SessionManager {
             .iter_mut()
             .find(|lm| lm.remote_id.as_deref() == Some(m.id.as_str()))
           {
-            if existing.status == GroupReplyStatus::Done
-              && !clean_text.is_empty()
-              && clean_text != existing.content.trim()
-              && clean_text.len() >= existing.content.trim().len()
-            {
-              existing.content = clean_text;
-              if !media.is_empty() {
-                existing.media = media;
-              }
+            if Self::merge_existing_done_remote_message(existing, clean_text, media) {
               dirty = true;
             }
             continue;
@@ -15149,6 +15197,7 @@ impl SessionManager {
           let key_q = key.clone();
           tauri::async_runtime::spawn(async move {
             if key_q.provider_id.is_cue() {
+              mgr_q.ensure_cue_realtime_listener(&app_q, key_q.uuid.clone());
               let _ = mgr_q.refresh_cue_account_status(&app_q, &key_q.uuid).await;
             } else {
               let _ = mgr_q.refresh_lightweight_account_status(&app_q, key_q, false).await;
@@ -36145,6 +36194,73 @@ mod tests {
     SessionManager::prune_media_cache_dir(&temp_dir);
     assert!(!off_path.exists(), "off-* 文件不再豁免清理，超限且过期时应一并回收");
     let _ = std::fs::remove_dir_all(&temp_dir);
+  }
+
+  #[test]
+  fn merge_existing_done_remote_message_attaches_late_and_image_only_media() {
+    let mut msg = GroupChatMessage {
+      id: "cue-m1".to_string(),
+      role: "assistant".to_string(),
+      sender: None,
+      sender_name: "Cue".to_string(),
+      content: "图来了".to_string(),
+      created_at_ms: 100,
+      status: GroupReplyStatus::Done,
+      targets: Vec::new(),
+      error: None,
+      stage_label: None,
+      hop_depth: 0,
+      auto_routed_channel: None,
+      media: Vec::new(),
+      pending_approval: None,
+      remote_id: Some("m1".to_string()),
+      note_actions: Vec::new(),
+    };
+    let img = crate::storage::GroupMediaAttachment {
+      kind: "image".to_string(),
+      url: String::new(),
+      mime_type: Some("image/png".to_string()),
+      name: Some("out.png".to_string()),
+      local_path: Some("cached.png".to_string()),
+      text_preview: None,
+      size_bytes: Some(123_456),
+      sync_blob_sha256: None,
+    };
+
+    // 1. 文本未变，但附件迟到 -> 必须合入 media
+    assert!(SessionManager::merge_existing_done_remote_message(
+      &mut msg,
+      "图来了".to_string(),
+      vec![img.clone()],
+    ));
+    assert_eq!(msg.media.len(), 1);
+    assert_eq!(msg.media[0].local_path.as_deref(), Some("cached.png"));
+
+    // 2. 已完整同步的消息再次拉取 -> 跳过下载且不重复触发 dirty
+    let mut done_map = HashMap::new();
+    done_map.insert("m1".to_string(), ("图来了".len(), 1));
+    let remote = crate::protocol_cue::CueRemoteMessage {
+      id: "m1".to_string(),
+      role: "assistant".to_string(),
+      content: "图来了".to_string(),
+      created_at_ms: 100,
+      attachments: vec![("https://files.manus.im/out.png".to_string(), None, None)],
+    };
+    assert!(SessionManager::should_skip_cue_remote_media_fetch(&done_map, &remote));
+
+    // 3. 纯图片消息（无文本）补发附件 -> 也必须更新
+    let mut img_only = GroupChatMessage {
+      content: String::new(),
+      media: Vec::new(),
+      remote_id: Some("m2".to_string()),
+      ..msg.clone()
+    };
+    assert!(SessionManager::merge_existing_done_remote_message(
+      &mut img_only,
+      String::new(),
+      vec![img],
+    ));
+    assert_eq!(img_only.media.len(), 1);
   }
 
   // ---- cue-fix-c：token 落盘 / 回退 / 清理 ----

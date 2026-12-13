@@ -493,7 +493,13 @@ type ModalMode =
 const groupApprovalInputDrafts: Record<string, string> = {};
 const mediaObjectUrlCache = new Map<string, string>();
 const mediaLoadingPromises = new Map<string, Promise<CachedMediaPayload>>();
+const mediaCacheFailedFiles = new Set<string>();
 const mediaImageDimensions = new Map<string, { width: number; height: number }>();
+
+function isInlineRenderableMediaSrc(raw: string): boolean {
+  const s = raw.trim().toLowerCase();
+  return s.startsWith("data:") || s.startsWith("blob:");
+}
 const pdfPreviewPagesCache = new Map<string, { pageCount: number; pages: string[] }>();
 const pdfPreviewLoadingPromises = new Map<string, Promise<{ pageCount: number; pages: string[] }>>();
 let pdfWorkerConfigured = false;
@@ -726,6 +732,10 @@ async function hydrateMediaElement(el: HTMLElement): Promise<void> {
     return;
   }
   if (el.getAttribute("src")) return;
+  if (mediaCacheFailedFiles.has(cacheFile)) {
+    el.dataset.cacheFailed = "1";
+    return;
+  }
   const readyUrl = mediaObjectUrlCache.get(cacheFile);
   if (readyUrl) {
     applyMediaSrc(el, readyUrl);
@@ -735,11 +745,13 @@ async function hydrateMediaElement(el: HTMLElement): Promise<void> {
   el.dataset.cacheLoading = "1";
   try {
     const blobUrl = await getOrCreateMediaBlobUrl(cacheFile);
+    mediaCacheFailedFiles.delete(cacheFile);
     if (el.isConnected) {
       applyMediaSrc(el, blobUrl);
     }
   } catch (err) {
     console.warn("[media-cache] hydrate failed:", cacheFile, err);
+    mediaCacheFailedFiles.add(cacheFile);
     if (el.isConnected) {
       // 缓存文件没了（例如被清理）：保留占位并标一句提示，不再重试。
       el.dataset.cacheFailed = "1";
@@ -771,10 +783,15 @@ function ensureMediaHydrateObserver(): IntersectionObserver | null {
     (entries) => {
       for (const entry of entries) {
         if (!entry.isIntersecting) continue;
-        const el = entry.target as HTMLElement;
-        mediaHydrateObserver?.unobserve(el);
-        pendingMediaElements.delete(el);
-        void hydrateMediaElement(el);
+        const target = entry.target as HTMLElement;
+        mediaHydrateObserver?.unobserve(target);
+        pendingMediaElements.delete(target);
+        const mediaEl = target.hasAttribute("data-cache-file")
+          ? target
+          : target.querySelector<HTMLElement>("[data-cache-file]");
+        if (mediaEl) {
+          void hydrateMediaElement(mediaEl);
+        }
       }
     },
     { rootMargin: "320px 0px", threshold: 0 }
@@ -801,7 +818,7 @@ function hydrateCachedMediaElements(): void {
     }
     const cacheFile = el.dataset.cacheFile;
     if (!cacheFile) return;
-    if (el.dataset.cacheFailed === "1") return;
+    if (el.dataset.cacheFailed === "1" || mediaCacheFailedFiles.has(cacheFile)) return;
     const readyUrl = mediaObjectUrlCache.get(cacheFile);
     if (readyUrl) {
       applyMediaSrc(el, readyUrl);
@@ -812,8 +829,14 @@ function hydrateCachedMediaElements(): void {
       void hydrateMediaElement(el);
       return;
     }
-    pendingMediaElements.add(el);
-    observer.observe(el);
+    // 隐藏的 <img>（display: none）没有布局盒，WebKit/IntersectionObserver 不会触发相交，
+    // 必须观察外面可见的占位按钮，触发后再回填内部 <img> 的 src。
+    const observeTarget =
+      el instanceof HTMLImageElement && el.style.display === "none"
+        ? el.closest("button") ?? el.parentElement ?? el
+        : el;
+    pendingMediaElements.add(observeTarget);
+    observer.observe(observeTarget);
   });
   // 清掉上一轮已经被 innerHTML 换掉的节点，别让 observer 抓着废弃元素。
   for (const el of pendingMediaElements) {
@@ -903,11 +926,19 @@ function renderMessageMediaHtml(
         : "";
 
       if (m.kind === "image") {
-        // url 已被落盘/裁剪清空、local_path 还没读回来时，先摆一个「文件名 + 尺寸」占位，
-        // 等 IntersectionObserver 触发 load_cached_media 后再把 src 填上（见 hydrateMediaElement）。
-        const needsPlaceholder = Boolean(m.localPath) && !imgSrc;
+        const inlineImgSrc = isInlineRenderableMediaSrc(imgSrc) ? imgSrc : "";
+        const hasFailedCache = Boolean(m.localPath && mediaCacheFailedFiles.has(m.localPath));
+        // url 已被落盘/裁剪清空、local_path 还没读回来，或仅剩受 CSP 限制的外链时，摆出占位提示。
+        const needsPlaceholder =
+          (Boolean(m.localPath) && !inlineImgSrc) ||
+          (!m.localPath && !inlineImgSrc);
+        const failedHintHtml = hasFailedCache
+          ? `<span data-cache-failed-hint="1" style="opacity:0.7;">${tHtml("媒体缓存不可用")}</span>`
+          : !m.localPath && !inlineImgSrc
+            ? `<span style="opacity:0.7;">${tHtml("图片暂不可用")}</span>`
+            : "";
         const placeholderHtml = needsPlaceholder
-          ? `<span class="group-media-img-ph" data-cache-placeholder="${safeCache}" style="display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;min-width:136px;min-height:80px;padding:10px 12px;box-sizing:border-box;border:1px dashed rgba(128,128,128,0.45);border-radius:10px;font-size:12px;line-height:1.35;color:rgba(128,128,128,0.95);text-align:center;word-break:break-all;">${safeName}${sizeStr ? `<span style="opacity:0.75;">${escapeHtml(sizeStr)}</span>` : ""}</span>`
+          ? `<span class="group-media-img-ph" data-cache-placeholder="${safeCache}" style="display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;min-width:136px;min-height:80px;padding:10px 12px;box-sizing:border-box;border:1px dashed rgba(128,128,128,0.45);border-radius:10px;font-size:12px;line-height:1.35;color:rgba(128,128,128,0.95);text-align:center;word-break:break-all;">${safeName}${sizeStr ? `<span style="opacity:0.75;">${escapeHtml(sizeStr)}</span>` : ""}${failedHintHtml}</span>`
           : "";
         const imgStyleAttr = needsPlaceholder
           ? ` style="display:none;${dimStyle}"`
@@ -915,8 +946,10 @@ function renderMessageMediaHtml(
             ? ` style="${dimStyle}"`
             : "";
         const imgTag = m.localPath
-          ? `${placeholderHtml}<img class="group-media-img" ${imgSrc ? `src="${escapeHtml(imgSrc)}"` : ""} data-cache-file="${safeCache}" data-dim-key="${escapeHtml(dimKey)}"${dimAttrs}${imgStyleAttr} alt="${escapeHtml(m.name || t("生成图片"))}" />`
-          : `<img class="group-media-img" src="${safeUrl}" data-dim-key="${escapeHtml(dimKey)}"${dimAttrs}${imgStyleAttr} alt="${escapeHtml(m.name || t("生成图片"))}" />`;
+          ? `${placeholderHtml}<img class="group-media-img" ${inlineImgSrc ? `src="${escapeHtml(inlineImgSrc)}"` : ""} data-cache-file="${safeCache}" data-dim-key="${escapeHtml(dimKey)}"${dimAttrs}${imgStyleAttr} alt="${escapeHtml(m.name || t("生成图片"))}" />`
+          : inlineImgSrc
+            ? `<img class="group-media-img" src="${escapeHtml(inlineImgSrc)}" data-dim-key="${escapeHtml(dimKey)}"${dimAttrs}${imgStyleAttr} alt="${escapeHtml(m.name || t("生成图片"))}" />`
+            : placeholderHtml;
         return `
           <div class="group-media-thumb-wrap">
             <button
@@ -933,7 +966,9 @@ function renderMessageMediaHtml(
             ${
               m.localPath
                 ? `<div class="group-media-doc-ops"><button class="mini-link-btn" data-media-save-cache="${safeCache}" data-media-save-name="${safeName}" type="button">${tHtml("保存")}</button></div>`
-                : ""
+                : isSafeExternalHttpUrl(m.url)
+                  ? `<div class="group-media-doc-ops"><a class="mini-link-btn" href="${safeUrl}" target="_blank" rel="noopener noreferrer">${tHtml("打开链接")}</a></div>`
+                  : ""
             }
           </div>
         `;
@@ -9499,7 +9534,13 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
     } else if (mp.error && !previewText) {
       bodyHtml = `<div class="update-error-box" role="alert">${escapeHtml(tBackend(mp.error))}</div>`;
     } else if (mp.mediaKind === "image") {
-      bodyHtml = `<img class="media-preview-img" src="${escapeHtml(readyUrl)}" alt="${escapeHtml(mp.name)}" />`;
+      if (isInlineRenderableMediaSrc(readyUrl)) {
+        bodyHtml = `<img class="media-preview-img" src="${escapeHtml(readyUrl)}" alt="${escapeHtml(mp.name)}" />`;
+      } else if (isSafeExternalHttpUrl(mp.url)) {
+        bodyHtml = `<div class="modal-hint">${tHtml("当前图片无法直接预览，可点击「打开原链接」查看。")}</div>`;
+      } else {
+        bodyHtml = `<div class="modal-hint">${tHtml("图片暂不可用")}</div>`;
+      }
     } else if (mp.mediaKind === "video") {
       bodyHtml = `<video class="media-preview-video" src="${escapeHtml(readyUrl)}" controls autoplay></video>`;
     } else if (previewText) {

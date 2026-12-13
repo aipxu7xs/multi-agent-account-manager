@@ -725,6 +725,8 @@ export const english = {
   "生成图片": "Generated image",
   "查看附件": "View attachment",
   "媒体缓存不可用": "Media cache unavailable",
+  "图片暂不可用": "Image unavailable",
+  "当前图片无法直接预览，可点击「打开原链接」查看。": "Inline preview unavailable for this image. Open the original link to view it.",
   "已建立连接，正在思考…": "Connected. Thinking…",
   "正在输入回复内容…": "Writing a reply…",
   "切回网页端处理": "Open web view",
