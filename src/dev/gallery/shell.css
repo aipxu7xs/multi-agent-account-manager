@@ -1,0 +1,156 @@
+:root {
+  --shell-bg: #0c0c0d;
+  --shell-panel: #16161a;
+  --shell-line: #26262c;
+  --shell-text: #e8e8ec;
+  --shell-dim: #83838f;
+  --shell-accent: #e0754c;
+  color-scheme: dark;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  height: 100%;
+  margin: 0;
+}
+
+body {
+  display: flex;
+  flex-direction: column;
+  background: var(--shell-bg);
+  color: var(--shell-text);
+  font: 12px/1.4 ui-sans-serif, -apple-system, "SF Pro Text", "PingFang SC", "Microsoft YaHei",
+    sans-serif;
+  -webkit-font-smoothing: antialiased;
+}
+
+/* ---------- 顶栏 ---------- */
+
+.bar {
+  display: flex;
+  align-items: center;
+  gap: 18px;
+  height: 46px;
+  padding: 0 14px;
+  background: var(--shell-panel);
+  border-bottom: 1px solid var(--shell-line);
+  flex: 0 0 auto;
+}
+
+.brand {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 0 0 auto;
+}
+
+.brand-mark {
+  width: 12px;
+  height: 12px;
+  border-radius: 3px;
+  background: var(--shell-accent);
+}
+
+.brand-text {
+  font-size: 12.5px;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+}
+
+.brand-sub {
+  color: var(--shell-dim);
+  font-size: 11px;
+  padding-left: 6px;
+  border-left: 1px solid var(--shell-line);
+}
+
+.ctrl {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+}
+
+.group {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  flex: 0 0 auto;
+}
+
+.group .label {
+  color: var(--shell-dim);
+  font-size: 10.5px;
+  margin-right: 5px;
+  letter-spacing: 0.02em;
+}
+
+.group button {
+  appearance: none;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--shell-text);
+  font: inherit;
+  font-size: 11.5px;
+  height: 24px;
+  padding: 0 8px;
+  border-radius: 6px;
+  cursor: pointer;
+  font-variant-numeric: tabular-nums;
+  transition: background 0.12s ease, color 0.12s ease;
+}
+
+.group button:hover {
+  background: #212127;
+}
+
+.group button[aria-pressed="true"] {
+  background: #2a2a31;
+  border-color: #3a3a44;
+  color: #fff;
+}
+
+.meta {
+  flex: 0 0 auto;
+  color: var(--shell-dim);
+  font-size: 10.5px;
+  font-variant-numeric: tabular-nums;
+}
+
+/* ---------- 舞台 ---------- */
+
+.viewport {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  align-items: stretch;
+  justify-content: center;
+  padding: 14px;
+  overflow: auto;
+}
+
+.frame {
+  position: relative;
+  width: 1440px;
+  max-width: 100%;
+  background: #000;
+  border-radius: 10px;
+  overflow: hidden;
+  box-shadow: 0 0 0 1px var(--shell-line), 0 18px 60px rgb(0 0 0 / 55%);
+  flex: 0 0 auto;
+  transition: width 0.18s ease;
+}
+
+.frame iframe {
+  display: block;
+  width: 100%;
+  height: 100%;
+  border: 0;
+  background: transparent;
+}

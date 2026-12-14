@@ -1,0 +1,69 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <title>UI 靶场 · 叠号</title>
+    <link rel="stylesheet" href="/src/dev/gallery/shell.css" />
+  </head>
+  <body>
+    <header class="bar">
+      <div class="brand">
+        <span class="brand-mark"></span>
+        <span class="brand-text">UI 靶场</span>
+        <span class="brand-sub">真实 App · mock IPC</span>
+      </div>
+
+      <div class="ctrl">
+        <div class="group" data-role="stage">
+          <span class="label">舞台</span>
+          <button data-stage="web">网页</button>
+          <button data-stage="native">原生</button>
+          <button data-stage="group">群聊</button>
+          <button data-stage="loading">加载</button>
+        </div>
+
+        <div class="group" data-role="theme">
+          <span class="label">主题</span>
+          <button data-theme="light">浅</button>
+          <button data-theme="dark">深</button>
+        </div>
+
+        <div class="group" data-role="platform">
+          <span class="label">平台</span>
+          <button data-platform="windows">桌面</button>
+          <button data-platform="ios">移动</button>
+        </div>
+
+        <div class="group" data-role="width">
+          <span class="label">宽度</span>
+          <button data-width="1440">1440</button>
+          <button data-width="1280">1280</button>
+          <button data-width="1120">1120</button>
+          <button data-width="960">960</button>
+          <button data-width="880">880</button>
+          <button data-width="390">390</button>
+        </div>
+
+        <div class="group" data-role="zoom">
+          <span class="label">缩放</span>
+          <button data-zoom="0.8">80%</button>
+          <button data-zoom="1">100%</button>
+          <button data-zoom="1.1">110%</button>
+          <button data-zoom="1.25">125%</button>
+        </div>
+      </div>
+
+      <div class="meta">
+        <span id="meta-size">—</span>
+      </div>
+    </header>
+
+    <main class="viewport" id="viewport">
+      <div class="frame" id="frame">
+        <iframe id="stage" title="叠号 UI" src="/index.html?gallery=1"></iframe>
+      </div>
+    </main>
+
+    <script type="module" src="/src/dev/gallery/shell.ts"></script>
+  </body>
+</html>

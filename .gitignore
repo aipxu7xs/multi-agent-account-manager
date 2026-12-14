@@ -27,3 +27,6 @@ sync-server/target
 sync-server/data
 release/
 .dsh-fanout/
+
+# UI 靶场截图产物
+.gallery-shots/

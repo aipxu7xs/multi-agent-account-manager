@@ -9,7 +9,8 @@
     "preview": "vite preview",
     "tauri": "tauri",
     "test:bridge": "node scripts/dsh-bridge/test.mjs",
-    "fanout": "node scripts/dsh-bridge/fanout.mjs"
+    "fanout": "node scripts/dsh-bridge/fanout.mjs",
+    "gallery": "vite --config vite.gallery.config.ts"
   },
   "dependencies": {
     "@tauri-apps/api": "2.12.5",
