@@ -183,6 +183,14 @@ pub struct ParsedDesktopAction {
   pub args: Value,
 }
 
+/// 托管网页号（Muse 等）自带强系统提示词，会把拼在用户消息前的
+/// `[本地电脑控制协议]` / ```diehao-desktop 判定为外部注入并拒答（连 hello 都会被说教）。
+/// 这些账号不允许注入控电脑协议，控电脑只走「内置大脑（API）」或「本地 MCP 桥」。
+#[cfg_attr(not(desktop), allow(dead_code))]
+pub fn supports_desktop_control_prompt(provider_id: &crate::providers::ProviderId) -> bool {
+  !provider_id.is_muse()
+}
+
 #[cfg_attr(not(desktop), allow(dead_code))]
 pub fn build_desktop_control_prompt() -> String {
   let os_label = if cfg!(target_os = "macos") {
@@ -2005,6 +2013,25 @@ mod tests {
         "desktop_browser",
       ]
     );
+  }
+
+  #[test]
+  fn desktop_control_prompt_skips_hosted_web_providers() {
+    use crate::providers::ProviderId;
+    // Muse 自带强系统提示词，会拒答注入协议，必须跳过。
+    assert!(!supports_desktop_control_prompt(&ProviderId::muse()));
+    // 其余内置号仍可注入，行为保持不变。
+    for id in [
+      ProviderId::hark(),
+      ProviderId::cue(),
+      ProviderId::xiaodou(),
+    ] {
+      assert!(
+        supports_desktop_control_prompt(&id),
+        "{} 应保留控电脑协议注入",
+        id.as_str()
+      );
+    }
   }
 
   #[test]

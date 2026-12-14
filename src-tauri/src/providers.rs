@@ -473,6 +473,15 @@ pub fn classify_top_level_url(spec: &ProviderSpec, url: &Url, allow_blank: bool)
   let Some(host) = url.host_str() else {
     return NavigationDecision::Deny;
   };
+  // 自定义站点是用户自己填的任意网站，没有固定协议面：登录往往要跳到第三方 IdP
+  // （accounts.google.com / github.com / appleid.apple.com …）。
+  // 下面的 accounts.google.com 分支会把这类跳转判成 ExternalGoogleOAuth，
+  // 交给 open_account_login_in_browser 用系统浏览器打开 —— 于是出现
+  // 「点登录跳到了我自己电脑的浏览器」，Cookie 也就永远进不了隔离容器。
+  // 自定义站点统一在容器内放行（仍拦非 https），登录页和弹窗都留在应用里。
+  if spec.info.is_custom {
+    return NavigationDecision::AllowHttps;
+  }
   if host_matches(host, "accounts.google.com") {
     return NavigationDecision::ExternalGoogleOAuth;
   }
@@ -498,4 +507,124 @@ pub fn is_verified_callback_origin(spec: &ProviderSpec, url: &Url) -> bool {
     .callback_origins
     .iter()
     .any(|allowed| allowed.eq_ignore_ascii_case(&origin))
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  fn spec_with(is_custom: bool, id: &str, entry_url: &str, allowed_hosts: &[&str]) -> ProviderSpec {
+    ProviderSpec {
+      info: ProviderInfo {
+        id: ProviderId(id.to_string()),
+        name: id.to_string(),
+        short_name: id.to_string(),
+        enabled: true,
+        status_text: String::new(),
+        entry_url: entry_url.to_string(),
+        homepage_url: entry_url.to_string(),
+        callback_origins: vec![entry_url.trim_end_matches('/').to_string()],
+        verified_methods: vec!["cookie".to_string()],
+        is_custom,
+      },
+      allowed_hosts: allowed_hosts.iter().map(|h| h.to_string()).collect(),
+    }
+  }
+
+  fn custom_spec(allowed_hosts: &[&str]) -> ProviderSpec {
+    spec_with(
+      true,
+      "custom-my-ai",
+      "https://my-ai.example.com/login",
+      allowed_hosts,
+    )
+  }
+
+  fn classify(spec: &ProviderSpec, raw: &str, allow_blank: bool) -> NavigationDecision {
+    let url = Url::parse(raw).expect("test url should parse");
+    classify_top_level_url(spec, &url, allow_blank)
+  }
+
+  #[test]
+  fn custom_provider_allows_google_oauth_in_container() {
+    let spec = custom_spec(&["my-ai.example.com"]);
+    assert_eq!(
+      classify(
+        &spec,
+        "https://accounts.google.com/o/oauth2/v2/auth?client_id=x",
+        false
+      ),
+      NavigationDecision::AllowHttps
+    );
+  }
+
+  #[test]
+  fn custom_provider_allows_arbitrary_https_idp() {
+    let spec = custom_spec(&["my-ai.example.com"]);
+    assert_eq!(
+      classify(&spec, "https://github.com/login/oauth/authorize", false),
+      NavigationDecision::AllowHttps
+    );
+  }
+
+  #[test]
+  fn custom_provider_still_denies_non_https() {
+    let spec = custom_spec(&["my-ai.example.com"]);
+    assert_eq!(
+      classify(&spec, "http://example.com/", false),
+      NavigationDecision::Deny
+    );
+  }
+
+  #[test]
+  fn custom_provider_with_empty_allowed_hosts_still_allows_https() {
+    let spec = custom_spec(&[]);
+    assert_eq!(
+      classify(&spec, "https://accounts.google.com/signin", false),
+      NavigationDecision::AllowHttps
+    );
+    assert_eq!(
+      classify(&spec, "http://accounts.google.com/signin", false),
+      NavigationDecision::Deny
+    );
+  }
+
+  #[test]
+  fn builtin_cue_keeps_external_google_oauth() {
+    let spec = spec_with(false, "cue", "https://cue.im/", &["cue.im", "manus.im"]);
+    assert_eq!(
+      classify(&spec, "https://accounts.google.com/signin/oauth", false),
+      NavigationDecision::ExternalGoogleOAuth
+    );
+    assert_eq!(
+      classify(&spec, "https://cue.im/login", false),
+      NavigationDecision::AllowHttps
+    );
+    assert_eq!(
+      classify(&spec, "https://evil.example.net/", false),
+      NavigationDecision::Deny
+    );
+  }
+
+  #[test]
+  fn blank_urls_allowed_only_when_requested() {
+    let spec = custom_spec(&["my-ai.example.com"]);
+    assert_eq!(
+      classify(&spec, "about:blank", true),
+      NavigationDecision::AllowBlank
+    );
+    assert_eq!(
+      classify(&spec, "about:blank", false),
+      NavigationDecision::Deny
+    );
+  }
+
+  #[test]
+  fn blob_urls_always_allow_blank() {
+    let spec = custom_spec(&["my-ai.example.com"]);
+    assert_eq!(
+      classify(&spec, "blob:https://x/y", false),
+      NavigationDecision::AllowBlank
+    );
+  }
 }

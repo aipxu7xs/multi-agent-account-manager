@@ -528,8 +528,20 @@ test('SIGTERM 干净退出、释放端口且不留子进程', { timeout: 40_000 
 
   const exited = waitExit(bridge.child, 10_000);
   bridge.child.kill('SIGTERM');
-  const { code } = await exited;
-  assert.equal(code, 0, 'SIGTERM 应优雅退出（exit code 0）');
+  const { code, signal } = await exited;
+  // POSIX：bridge 捕获 SIGTERM，走 shutdown() 后 `process.exit(0)`，code === 0。
+  // Windows：没有 POSIX 信号，ChildProcess.kill('SIGTERM') 走 TerminateProcess，
+  //   进程不会跑 shutdown()，exit 事件是 (code=null, signal='SIGTERM')。
+  //   该平台下"优雅退出"不适用，改由后面两条真实性质兜底：子进程被回收 + 端口被释放
+  //   （Windows 下 TerminateProcess 会连带内核回收句柄，端口立即释放）。
+  if (process.platform === 'win32') {
+    assert.ok(
+      code === 0 || signal === 'SIGTERM',
+      `Windows 下应被终止（code=0 或 signal=SIGTERM），实际 code=${String(code)} signal=${String(signal)}`,
+    );
+  } else {
+    assert.equal(code, 0, 'SIGTERM 应优雅退出（exit code 0）');
+  }
 
   let childGone = false;
   for (let i = 0; i < 50; i += 1) {

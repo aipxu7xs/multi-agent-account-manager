@@ -32,6 +32,12 @@ snow = "0.9"
 futures-util = "0.3"
 hyper-util = { version = "0.1", features = ["client-proxy-system"] }
 tauri-plugin-notification = "2.8.1"
+# 读取本地浏览器的 Cookies SQLite 库（只读打开，绝不写入）
+rusqlite = { version = "0.32", features = ["bundled"] }
+# Chrome v80+ Cookie 值用 AES-256-GCM 加密，密钥本身由平台密钥库保护
+aes = "0.8"
+cbc = "0.1"
+sha1 = "0.10"
 
 [target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
 tauri = { version = "=2.12.6", features = ["unstable", "tray-icon", "image-png"] }
@@ -67,7 +73,7 @@ objc2-web-kit = { version = "0.3.2", default-features = false, features = ["objc
 [target.'cfg(windows)'.dependencies]
 tauri-runtime = "=2.12.3"
 webview2-com = "0.39"
-windows = { version = "0.62", features = ["Win32_Foundation", "Win32_UI_WindowsAndMessaging", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_Shell", "Win32_System_Com", "Win32_System_Registry"] }
+windows = { version = "0.62", features = ["Win32_Foundation", "Win32_UI_WindowsAndMessaging", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_Shell", "Win32_System_Com", "Win32_System_Registry", "Win32_Security_Cryptography", "Win32_Security_Credentials"] }
 wry = { version = "=0.57.2", default-features = false }
 
 # 黑苹果 / Intel Mac 专用发布配置：只出 x86_64 切片

@@ -1,5 +1,6 @@
 #[cfg(desktop)]
 mod browser_bridge;
+mod browser_cookies;
 mod desktop_tools;
 mod dsh_plugins;
 mod plugin_market;
@@ -163,6 +164,67 @@ async fn import_account_cookies(
     .await
 }
 
+/// 供前端展示的浏览器配置条目。
+#[derive(serde::Serialize)]
+struct BrowserProfileOption {
+  browser: String,
+  profile: String,
+  /// 唯一键，回传时用来定位具体配置
+  key: String,
+}
+
+/// 枚举本机 Chromium 系浏览器的全部配置目录，供「从本地浏览器导入登录态」选择。
+#[tauri::command]
+async fn list_browser_profiles() -> Result<Vec<BrowserProfileOption>, String> {
+  let profiles = browser_cookies::discover_profiles();
+  Ok(
+    profiles
+      .into_iter()
+      .map(|p| BrowserProfileOption {
+        key: format!("{}\u{1}{}", p.browser, p.profile),
+        browser: p.browser,
+        profile: p.profile,
+      })
+      .collect(),
+  )
+}
+
+/// 从指定浏览器配置读取目标站点的 Cookie，并写入该账号的隔离容器。
+/// 这一步只是把已登录会话搬到隔离环境，不会修改原浏览器；是否调用由用户显式选择。
+#[tauri::command]
+async fn import_cookies_from_browser(
+  app: AppHandle,
+  mgr: State<'_, Arc<SessionManager>>,
+  webview: tauri::Webview,
+  provider_id: String,
+  uuid: String,
+  profile_key: String,
+  hosts: Vec<String>,
+) -> Result<ManagerSnapshot, String> {
+  if webview.label() != "manager" {
+    return Err("仅账号管理页可以导入浏览器登录态".to_string());
+  }
+  let profiles = browser_cookies::discover_profiles();
+  let want: Vec<&str> = profile_key.split('\u{1}').collect();
+  let profile = profiles
+    .iter()
+    .find(|p| {
+      want.len() == 2 && p.browser == want[0] && p.profile == want[1]
+    })
+    .ok_or_else(|| format!("未找到浏览器配置：{profile_key}"))?;
+  let cookies = browser_cookies::extract_cookies(profile, &hosts)?;
+  if cookies.is_empty() {
+    return Err(format!(
+      "在 {} / {} 中没有找到目标站点的 Cookie，请确认已在该浏览器登录过",
+      profile.browser, profile.profile
+    ));
+  }
+  let netscape = browser_cookies::to_netscape(&cookies);
+  mgr
+    .import_account_cookies(&app, &provider_id, &uuid, &netscape)
+    .await
+}
+
 #[tauri::command]
 async fn start_cue_browser_login(
   app: AppHandle,
@@ -203,6 +265,30 @@ async fn refresh_cue_account_status(
   uuid: String,
 ) -> Result<ManagerSnapshot, String> {
   mgr.refresh_cue_account_status(&app, &uuid).await
+}
+
+/// 单账号额度/登录态刷新，账号行上的「刷新此账号额度」按钮走这里。
+/// 与 `trigger_quota_sync`（全平台）区分开：只处理目标账号，
+/// 自定义站点走 Cookie 粗判、内置协议号走各自的协议适配器。
+#[tauri::command]
+async fn refresh_account_quota(
+  app: AppHandle,
+  mgr: State<'_, Arc<SessionManager>>,
+  webview: tauri::Webview,
+  provider_id: String,
+  uuid: String,
+) -> Result<ManagerSnapshot, String> {
+  if webview.label() != "manager" {
+    return Err("仅账号管理页可以刷新账号额度".to_string());
+  }
+  let provider_id = crate::providers::ProviderId::parse(&provider_id)
+    .ok_or_else(|| "无效的服务标识".to_string())?;
+  let uuid = uuid.trim().to_string();
+  if uuid.is_empty() {
+    return Err("无效的账号 UUID".to_string());
+  }
+  let key = AccountKey { provider_id, uuid };
+  mgr.refresh_lightweight_account_status(&app, key, true).await
 }
 
 #[tauri::command]
@@ -569,6 +655,20 @@ async fn clear_direct_chat(
     return Err("仅账号管理页可以开启新对话".to_string());
   }
   mgr.clear_direct_chat(&app, &provider_id, &uuid).await
+}
+
+#[tauri::command]
+async fn delete_direct_session(
+  app: AppHandle,
+  mgr: State<'_, Arc<SessionManager>>,
+  webview: tauri::Webview,
+  provider_id: String,
+  uuid: String,
+) -> Result<ManagerSnapshot, String> {
+  if webview.label() != "manager" {
+    return Err("仅账号管理页可以删除会话".to_string());
+  }
+  mgr.delete_direct_session(&app, &provider_id, &uuid).await
 }
 
 #[tauri::command]
@@ -3204,9 +3304,12 @@ pub fn run() {
       import_account_cookies,
       start_cue_browser_login,
       cue_login_browser_options,
+    list_browser_profiles,
+    import_cookies_from_browser,
       import_cue_token_or_cookies,
-      refresh_cue_account_status,
-      sync_cue_agents,
+  refresh_cue_account_status,
+  refresh_account_quota,
+  sync_cue_agents,
       select_cue_agent,
       save_cue_custom_role,
       delete_cue_custom_role,
@@ -3234,6 +3337,7 @@ pub fn run() {
       send_direct_message,
       resolve_direct_approval,
       clear_direct_chat,
+    delete_direct_session,
       cancel_direct_message,
       retry_direct_message,
       export_chat_markdown,

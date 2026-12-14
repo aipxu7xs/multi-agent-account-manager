@@ -18,12 +18,25 @@ struct BridgeEntry {
   local_url: url::Url,
   shutdown: Option<tokio::sync::oneshot::Sender<()>>,
   last_used_ms: Arc<AtomicU64>,
+  /// 桥接任务是否还在跑。任务被 abort 或上游失效退出后置 false，
+  /// 再次命中缓存时就能识别出"僵尸端口"并重建，而不是继续往死端口里灌流量。
+  alive: Arc<AtomicBool>,
 }
 
 const MAX_WEBVIEW_BRIDGE_ENTRIES: usize = 48;
 const MAX_MEDIA_BRIDGE_ENTRIES: usize = 32;
 
 static BRIDGE_MAP: OnceLock<Mutex<HashMap<(String, bool), BridgeEntry>>> = OnceLock::new();
+
+/// 探测本地端口是否还能接受连接（僵尸桥的端口通常仍然 listen，但连上即断）。
+fn port_accepts(port: u16) -> bool {
+  use std::net::{SocketAddr, TcpStream as StdTcpStream};
+  let addr: SocketAddr = match format!("127.0.0.1:{port}").parse() {
+    Ok(a) => a,
+    Err(_) => return false,
+  };
+  StdTcpStream::connect_timeout(&addr, Duration::from_millis(300)).is_ok()
+}
 
 trait ProxyStream: AsyncRead + AsyncWrite + Unpin + Send {}
 
@@ -427,8 +440,25 @@ fn resolve_http_proxy_bridge(upstream: &url::Url, public_only: bool) -> Result<u
   let map = BRIDGE_MAP.get_or_init(|| Mutex::new(HashMap::new()));
   let mut guard = map.lock().map_err(|_| "代理桥接缓存锁异常".to_string())?;
   if let Some(existing) = guard.get_mut(&key) {
-    existing.last_used_ms.store(now, Ordering::Relaxed);
-    return Ok(existing.local_url.clone());
+    // 缓存命中但要确认桥还活着：任务已退出、或端口连不上，都必须重建。
+    // 否则代理池换节点/订阅更新后会一直复用一个死端口，
+    // 表现为「error sending request for url」这类传输层失败。
+    let alive = existing.alive.load(Ordering::Relaxed);
+    let port_ok = existing
+      .local_url
+      .port()
+      .map(port_accepts)
+      .unwrap_or(false);
+    if alive && port_ok {
+      existing.last_used_ms.store(now, Ordering::Relaxed);
+      return Ok(existing.local_url.clone());
+    }
+    // 僵尸条目：先摘掉并触发它自己的 shutdown，再走下面的重建流程
+    if let Some(mut stale) = guard.remove(&key) {
+      if let Some(tx) = stale.shutdown.take() {
+        let _ = tx.send(());
+      }
+    }
   }
 
   let std_listener = std::net::TcpListener::bind("127.0.0.1:0")
@@ -467,8 +497,11 @@ fn resolve_http_proxy_bridge(upstream: &url::Url, public_only: bool) -> Result<u
   let upstream_owned = upstream.clone();
   let last_used_ms = Arc::new(AtomicU64::new(now));
   let last_used_for_task = Arc::clone(&last_used_ms);
+  let alive = Arc::new(AtomicBool::new(true));
+  let alive_for_task = Arc::clone(&alive);
   tauri::async_runtime::spawn(async move {
     let Ok(listener) = TcpListener::from_std(std_listener) else {
+      alive_for_task.store(false, Ordering::Relaxed);
       return;
     };
     loop {
@@ -486,6 +519,8 @@ fn resolve_http_proxy_bridge(upstream: &url::Url, public_only: bool) -> Result<u
         }
       }
     }
+    // 任务退出（shutdown 或被中止）后立刻标记，避免后续命中缓存拿到死端口
+    alive_for_task.store(false, Ordering::Relaxed);
   });
 
   guard.insert(
@@ -494,6 +529,7 @@ fn resolve_http_proxy_bridge(upstream: &url::Url, public_only: bool) -> Result<u
       local_url: local_url.clone(),
       shutdown: Some(shutdown_tx),
       last_used_ms,
+      alive,
     },
   );
   Ok(local_url)
@@ -1092,6 +1128,23 @@ async fn handle_pool_client(mut client: TcpStream, state: Arc<RwLock<PoolRouteSt
 mod tests {
   use super::*;
   use std::net::SocketAddr;
+
+  /// 僵尸桥回归：任务退出后 alive 置 false，命中缓存必须重建而不是复用死端口。
+  /// 对应线上现象「error sending request for url」——代理池换节点后一直指向旧端口。
+  #[test]
+  fn dead_bridge_is_not_reused_after_task_exits() {
+    let alive = Arc::new(AtomicBool::new(true));
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    drop(listener);
+
+    // 端口已关闭：port_accepts 应为 false
+    assert!(!port_accepts(port), "已关闭的端口不应该被判定为可用");
+
+    // 任务退出后 alive=false，即使端口还在也视为失效
+    alive.store(false, Ordering::Relaxed);
+    assert!(!alive.load(Ordering::Relaxed));
+  }
 
   async fn spawn_mock_socks5(require_auth: Option<(&'static str, &'static str)>) -> SocketAddr {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();

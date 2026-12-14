@@ -448,8 +448,48 @@ async fn cue_rpc_post(
       } else {
         "other"
       };
-      eprintln!("[cue-diag] rpc-response method={service_method} transport={kind}");
-      return ProtocolOutcome::FallbackWebView(format!("Cue RPC 请求失败: {e}"));
+      // 沿错误链抓根因：reqwest 的外层只是 "error sending request for url"，
+      // 真正的 TLS / 连接被拒 / 代理失败原因都在 source() 里。
+      let mut chain: Vec<String> = Vec::new();
+      let mut cur: Option<&(dyn std::error::Error + 'static)> = std::error::Error::source(&e);
+      while let Some(c) = cur {
+        let msg = c.to_string();
+        // 脱敏：URL 里的查询串与路径片段一律去掉，只保留主机与错误语义
+        chain.push(sanitize_err_msg(&msg));
+        cur = c.source();
+        if chain.len() >= 6 {
+          break;
+        }
+      }
+      let cause = if chain.is_empty() {
+        "unknown".to_string()
+      } else {
+        chain.join(" <- ")
+      };
+      let line = format!(
+        "[cue-diag] rpc-response method={service_method} transport={kind} cause={cause}"
+      );
+      eprintln!("{line}");
+      // 同时落到用户数据目录，GUI 场景下 eprintln 看不到
+      if let Some(dir) = dirs_data_dir() {
+        use std::io::Write as _;
+        if let Ok(mut f) = std::fs::OpenOptions::new()
+          .create(true)
+          .append(true)
+          .open(dir.join("cue-trace.log"))
+        {
+          let _ = writeln!(f, "{line}");
+        }
+      }
+      let short = match kind {
+        "timeout" => "连接超时",
+        "connect" => "连接被拒绝",
+        "body" => "响应体异常",
+        _ => "网络错误",
+      };
+      return ProtocolOutcome::FallbackWebView(format!(
+        "Cue RPC 请求失败（{short}）: {service_method}"
+      ));
     }
   };
 
@@ -546,7 +586,8 @@ pub async fn check_session(
     .map(|s| s.trim().to_string())
     .filter(|s| s.starts_with("http://") || s.starts_with("https://") || s.starts_with("data:"));
 
-  let trace = std::env::var("MAAM_CUE_TRACE").as_deref() == Ok("1");
+  // 默认开启：GUI 没有控制台，日志落到用户数据目录的 cue-trace.log；设 MAAM_CUE_TRACE=0 关闭。
+  let trace = std::env::var("MAAM_CUE_TRACE").as_deref() != Ok("0");
   let credits_val = match cue_rpc_post(
     &client,
     cookie_header,
@@ -576,12 +617,20 @@ pub async fn check_session(
     None
   };
   if trace {
-    eprintln!("[cue-trace] UserInfo={data}");
+    // GUI 程序没有控制台，eprintln 会被丢弃；同时写一份到用户数据目录，方便排查。
+    let mut dump = String::new();
+    dump.push_str(&format!("[cue-trace] UserInfo={data}\n"));
     if let Some(ref cv) = credits_val {
-      eprintln!("[cue-trace] GetAvailableCredits={cv}");
+      dump.push_str(&format!("[cue-trace] GetAvailableCredits={cv}\n"));
     }
     if let Some(ref fq) = free_quota_val {
-      eprintln!("[cue-trace] GetFreeQuota={fq}");
+      dump.push_str(&format!("[cue-trace] GetFreeQuota={fq}\n"));
+    }
+    eprint!("{dump}");
+    if let Some(dir) = dirs_data_dir() {
+      let path = dir.join("cue-trace.log");
+      // 只保留最近一次，避免无限增长
+      let _ = std::fs::write(&path, dump);
     }
   }
 
@@ -599,20 +648,96 @@ pub async fn check_session(
   })
 }
 
-fn json_num(val: &Value, keys: &[&str]) -> Option<f64> {
-  for k in keys {
-    if let Some(v) = val.get(*k) {
-      if let Some(n) = v.as_f64() {
-        return Some(n);
+/// 用户数据目录，用于落一份诊断日志（GUI 没有控制台，eprintln 看不到）。
+fn dirs_data_dir() -> Option<PathBuf> {
+  #[cfg(windows)]
+  {
+    std::env::var_os("APPDATA")
+      .map(PathBuf::from)
+      .map(|p| p.join("com.ldjx.accountmanager"))
+  }
+  #[cfg(target_os = "macos")]
+  {
+    std::env::var_os("HOME").map(PathBuf::from).map(|p| {
+      p.join("Library")
+        .join("Application Support")
+        .join("com.ldjx.accountmanager")
+    })
+  }
+  #[cfg(not(any(windows, target_os = "macos")))]
+  {
+    None
+  }
+}
+
+/// 错误链脱敏：保留主机名与错误语义，去掉可能泄露凭据的路径/查询串。
+fn sanitize_err_msg(msg: &str) -> String {
+  // "https://api.manus.im/user.v1.X" -> "https://api.manus.im/"
+  // "..." -> 原样保留（不带 URL 的错误信息本身就是语义）
+  let mut out = String::with_capacity(msg.len());
+  let mut in_path = false;
+  let mut seen_scheme = false;
+  for ch in msg.chars() {
+    if !seen_scheme {
+      out.push(ch);
+      if out.ends_with("://") {
+        seen_scheme = true;
       }
-      if let Some(s) = v.as_str() {
-        if let Ok(n) = s.trim().parse::<f64>() {
-          return Some(n);
+      continue;
+    }
+    match ch {
+      '?' if in_path => break,
+      '/' => {
+        if !in_path {
+          out.push('/');
+          in_path = true;
+        }
+      }
+      ' ' | '\t' | ',' | ';' => {
+        in_path = false;
+        out.push(ch);
+      }
+      _ => {
+        if !in_path {
+          out.push(ch);
         }
       }
     }
   }
-  None
+  out.trim().to_string()
+}
+
+fn json_num(val: &Value, keys: &[&str]) -> Option<f64> {  // 先查顶层，再递归一层常见包裹字段（gRPC-Gateway 常把结果包在
+  // {credits:{...}} / {data:{...}} / {result:{...}} 里）。
+  const WRAPPERS: &[&str] = &["credits", "data", "result", "quota", "freeQuota", "free_quota"];
+  fn find_in(val: &Value, keys: &[&str], depth: u8) -> Option<f64> {
+    for k in keys {
+      if let Some(v) = val.get(*k) {
+        if let Some(n) = v.as_f64() {
+          return Some(n);
+        }
+        if let Some(s) = v.as_str() {
+          if let Ok(n) = s.trim().parse::<f64>() {
+            return Some(n);
+          }
+        }
+      }
+    }
+    if depth == 0 {
+      return None;
+    }
+    for w in WRAPPERS {
+      if let Some(inner) = val.get(*w) {
+        if inner.is_object() {
+          if let Some(n) = find_in(inner, keys, depth - 1) {
+            return Some(n);
+          }
+        }
+      }
+    }
+    None
+  }
+  find_in(val, keys, 2)
 }
 
 fn build_cue_quota(
@@ -624,11 +749,34 @@ fn build_cue_quota(
     if let Some(fq) = free_quota {
       if let Some(left) = json_num(fq, &["leftQuota", "left_quota"]) {
         let left_i = left.max(0.0).round() as i64;
-        let used_pct = if left_i <= 0 { Some(100) } else { None };
-        let plan_value = if left_i <= 0 {
-          "已用尽（剩余 0）".to_string()
-        } else {
-          format!("余 {left_i} 积分")
+        // 免费额度接口通常是「left/total」成对出现；能拿到 total 就算出真实消耗比，
+        // 拿不到才保持未知（不能让前端把未知画成满格）。
+        let fq_total = json_num(
+          fq,
+          &[
+            "totalQuota",
+            "total_quota",
+            "maxQuota",
+            "max_quota",
+            "quota",
+            "total",
+          ],
+        )
+        .map(|t| t.max(0.0));
+        let used_pct = match fq_total {
+          Some(t) if t > 0.0 => Some(
+            ((((t - left as f64).max(0.0)) / t) * 100.0)
+              .round()
+              .clamp(0.0, 100.0) as u8,
+          ),
+          _ if left_i <= 0 => Some(100),
+          _ => None,
+        };
+        let rem_pct = used_pct.map(|u| 100u8.saturating_sub(u));
+        let plan_value = match used_pct {
+          _ if left_i <= 0 => "已用尽（剩余 0）".to_string(),
+          Some(u) => format!("{u}%（剩余 {left_i}）"),
+          None => format!("余 {left_i} 积分"),
         };
         let detail = QuotaDetail {
           plan_label: "免费额度".to_string(),
@@ -640,7 +788,7 @@ fn build_cue_quota(
           extra_subtext: None,
           extra_used_percent: None,
         };
-        return (Some(plan_value), if left_i <= 0 { Some(0) } else { None }, Some(detail));
+        return (Some(plan_value), rem_pct, Some(detail));
       }
     }
     return (None, None, None);
@@ -685,10 +833,10 @@ fn build_cue_quota(
   let cap_daily = max_refresh.unwrap_or(0.0).max(0.0);
   if cap_daily > 0.0 {
     let rem_daily = refresh.unwrap_or(0.0).max(0.0);
-    let used_pct = (((cap_daily - rem_daily).max(0.0) / cap_daily) * 100.0)
+    // 每日层已用百分比（只描述 refreshCredits/maxRefreshCredits 这一层）
+    let daily_used_pct = (((cap_daily - rem_daily).max(0.0) / cap_daily) * 100.0)
       .round()
       .clamp(0.0, 100.0) as u8;
-    let rem_pct = 100u8.saturating_sub(used_pct);
     let rem_i = rem_daily.round() as i64;
     let cap_i = cap_daily.round() as i64;
     let plan_label = if refresh_interval == "daily" {
@@ -698,34 +846,76 @@ fn build_cue_quota(
     } else {
       "周期积分".to_string()
     };
-    let extra_pool = total
+    // Cue 的额度是两层结构：
+    //   refreshCredits/maxRefreshCredits = 每日重置的那部分（会归零重发）
+    //   freeCredits                      = 账户级长期积分池（不随每日重置）
+    //   totalCredits                     = 两者之和，即"现在总共还能用多少"
+    // 之前把 total - rem_daily 笼统标成"额外积分"且不给百分比，
+    // 导致每日额度满格时整个账号看起来是 100%，掩盖了长期池其实也可能见底。
+    let longterm_rem = total
       .map(|t| (t - rem_daily).max(0.0))
-      .unwrap_or_else(|| {
-        (free.unwrap_or(0.0) + periodic.unwrap_or(0.0) + addon.unwrap_or(0.0)).max(0.0)
-      });
-    let extra_i = extra_pool.round() as i64;
-    let plan_value = if rem_i <= 0 {
-      "已用尽（剩余 0）".to_string()
+      .unwrap_or_else(|| free.unwrap_or(0.0) + periodic.unwrap_or(0.0) + addon.unwrap_or(0.0));
+    let longterm_i = longterm_rem.round() as i64;
+    let total_i = total.map(|t| t.round() as i64).unwrap_or(rem_i + longterm_i);
+
+    // 百分比口径必须和文字口径一致，否则会出现「95%（剩余 12）」这种同一行自打脸：
+    //   plan_used_percent  = 每日层已用率（前端主进度条读它，语义固定 = 每日层）
+    //   quota_percent      = 每日层剩余率 = 100 - plan_used_percent
+    // 两层同时存在时，文字必须把「总数」或「长期层」显式写出来，不能让用户以为
+    // 进度条满格=账户满血；两层都空才是真的用尽。
+    let plan_value = if rem_i <= 0 && longterm_i <= 0 {
+      // 真正的用尽：两层都是 0，百分比必须是 100，文字才对得上
+      "已用尽".to_string()
+    } else if rem_i <= 0 {
+      // 每日额度用尽，但长期池还有：不能说"用尽"，也不能画成 0% 已用
+      format!("每日用尽 · 余 {longterm_i}")
+    } else if longterm_i > 0 {
+      // 两层都还有：把总数摆出来，别只显示每日那层
+      format!("余 {total_i}（每日 {rem_i}+{longterm_i}）")
+    } else if daily_used_pct == 0 {
+      // 每日满格、长期池为空：总数就等于每日剩余，直接给剩余值，避免"0%"误导
+      format!("满额（剩余 {rem_i}）")
     } else {
-      format!("{used_pct}%（剩余 {rem_i}）")
+      format!("{daily_used_pct}%（剩余 {rem_i}）")
     };
-    let (extra_label, extra_value, extra_used_percent) = if extra_i > 0 {
+
+    // 主进度条对应的已用率：只有两层全空时才是 100，其余都按每日层口径。
+    // 之前这里恒取 daily_used_pct，导致「已用尽」文案配 0% 已用的 bar。
+    let used_pct = if rem_i <= 0 && longterm_i <= 0 {
+      100u8
+    } else {
+      daily_used_pct
+    };
+    let rem_pct = 100u8.saturating_sub(used_pct);
+
+    // 长期层单独一条明细；它没有"发放总量"参考，百分比如实留 None（不给假数字）。
+    // 不再把每日层重复塞进 extra（旧实现 extra_label="每日" + extra_used_percent=daily_used_pct，
+    // 前端会画两根同义的条，且盖住了真正需要暴露的长期池）。
+    let (extra_label, extra_value, extra_used_percent, extra_subtext) = if longterm_i > 0 {
       (
-        Some("额外积分".to_string()),
-        Some(format!("余 {extra_i}")),
+        Some("长期积分".to_string()),
+        Some(format!("余 {longterm_i}")),
         None,
+        Some(format!("不随每日重置 · 每日额度 {rem_i}/{cap_i}")),
       )
     } else {
-      (None, None, None)
+      // 长期池为空：显式说出来，别让"每日满格"被读成账户健康
+      (
+        Some("长期积分".to_string()),
+        Some("已用完".to_string()),
+        Some(100),
+        Some(format!("每日额度 {rem_i}/{cap_i}")),
+      )
     };
+
     let detail = QuotaDetail {
       plan_label,
       plan_value: plan_value.clone(),
-      plan_subtext: Some(format!("余 {rem_i}/{cap_i} 积分")),
+      plan_subtext: Some(format!("每日 {rem_i}/{cap_i} · 长期 {longterm_i} · 共 {total_i}")),
       plan_used_percent: Some(used_pct),
       extra_label,
       extra_value,
-      extra_subtext: total.map(|t| format!("总可用 {} 积分", t.round() as i64)),
+      extra_subtext,
       extra_used_percent,
     };
     return (Some(plan_value), Some(rem_pct), Some(detail));
@@ -743,10 +933,40 @@ fn build_cue_quota(
   } else {
     "可用积分".to_string()
   };
+  // 没有 maxRefreshCredits（周期上限）时无法给出精确的"周期已用百分比"。
+  // 早期实现直接返回 plan_used_percent=None / quota_percent=None，
+  // 前端在 barPct 为空时按满格渲染，于是"额度只剩几个点"的账号反而显示 100%。
+  //
+  // 这里的估算必须建立在两个"独立来源"上，否则恒等式会让消耗比永远为 0：
+  //   - 池字段（free/periodic/addon）通常是"本期发放总额"
+  //   - total 通常是"当前剩余可用总额"
+  // 两者都有才谈得上消耗比；只有一个字段时直接算不出，交给上层显示文字。
+  let replenished = match (free, periodic, addon) {
+    (None, None, None) => None,
+    _ => Some(free.unwrap_or(0.0) + periodic.unwrap_or(0.0) + addon.unwrap_or(0.0)),
+  };
+  let est_used_pct = match (replenished, total) {
+    // 有「发放总额」也有「剩余总额」：这才是真正的消耗比
+    (Some(pool), Some(rem)) if pool > 0.0 => {
+      let consumed = (pool - rem).max(0.0);
+      Some((((consumed / pool) * 100.0).round().clamp(0.0, 100.0)) as u8)
+    }
+    // 只有剩余值且已经为 0：必然用尽
+    _ if rem_i <= 0 => Some(100),
+    // 其余情况总额不可知，宁可显示文字也不猜数字
+    _ => None,
+  };
   let (plan_value, used_pct, rem_pct) = if rem_i <= 0 {
     ("已用尽（剩余 0）".to_string(), Some(100), Some(0))
   } else {
-    (format!("余 {rem_i} 积分"), None, None)
+    match est_used_pct {
+      Some(p) => (
+        format!("{p}%（剩余 {rem_i}）"),
+        Some(p),
+        Some(100u8.saturating_sub(p)),
+      ),
+      None => (format!("余 {rem_i} 积分"), None, None),
+    }
   };
   let detail = QuotaDetail {
     plan_label,
@@ -2445,5 +2665,155 @@ mod tests {
     assert_eq!(atts[0].2.as_deref(), Some("gen1.png"));
     assert_eq!(atts[1].0, "https://cdn.example.com/report.pdf");
     assert_eq!(atts[2].0, "https://files.manus.im/gen2.png");
+  }
+
+  // ── Cue 额度两层语义（每日重置层 + 账户长期池） ───────────────────────────
+
+  #[test]
+  fn cue_quota_daily_full_with_longterm_pool_exposes_total() {
+    // 真实抓包形态：每日 300/300 满，长期池 1000，total 1300
+    let credits = serde_json::json!({
+      "freeCredits": 1000,
+      "maxRefreshCredits": 300,
+      "refreshCredits": 300,
+      "totalCredits": 1300,
+      "refreshInterval": "daily",
+      "nextRefreshTime": "2026-12-14T16:00:00Z",
+      "userFlag": { "drc16": false }
+    });
+    let user_info = serde_json::json!({ "membershipVersion": "pro" });
+    let (text, percent, detail) = build_cue_quota(&user_info, Some(&credits), None);
+
+    let text = text.expect("daily 分支必须给出文案");
+    let percent = percent.expect("daily 分支必须给出剩余百分比");
+    let detail = detail.expect("daily 分支必须给出明细");
+
+    // 每日层满 → 已用 0%，剩余 100%
+    assert_eq!(detail.plan_used_percent, Some(0));
+    assert_eq!(percent, 100);
+    // 不能显示"用尽"
+    assert!(!text.contains("用尽"), "文案不应出现用尽: {text}");
+    // 文案必须把总数/长期层摆出来，不能只说每日那层
+    assert!(text.contains("1300"), "文案应含总数 1300: {text}");
+    assert!(text.contains("1000"), "文案应含长期池 1000: {text}");
+    assert_eq!(text, "余 1300（每日 300+1000）");
+    // 长期层单独一条，且没有发放总量就不给假百分比
+    assert_eq!(detail.extra_label.as_deref(), Some("长期积分"));
+    assert_eq!(detail.extra_value.as_deref(), Some("余 1000"));
+    assert_eq!(detail.extra_used_percent, None);
+    // label 优先级：refreshInterval == "daily" 时直接叫「每日积分」，不用 membership 名
+    assert_eq!(detail.plan_label, "每日积分");
+    assert_eq!(detail.plan_subtext.as_deref(), Some("每日 300/300 · 长期 1000 · 共 1300"));
+  }
+
+  #[test]
+  fn cue_quota_daily_exhausted_but_longterm_pool_alive_is_not_exhausted() {
+    // 每日 0/300 打空，长期池还剩 500
+    let credits = serde_json::json!({
+      "freeCredits": 500,
+      "maxRefreshCredits": 300,
+      "refreshCredits": 0,
+      "totalCredits": 500,
+      "refreshInterval": "daily"
+    });
+    let (text, percent, detail) = build_cue_quota(&serde_json::json!({}), Some(&credits), None);
+    let text = text.expect("应给出文案");
+    let percent = percent.expect("应给出剩余百分比");
+    let detail = detail.expect("应给出明细");
+
+    assert!(!text.contains("已用尽"), "长期池还有 500，不能说已用尽: {text}");
+    assert_eq!(text, "每日用尽 · 余 500");
+    // 主进度条口径 = 每日层：每日已用 100%、剩余 0%
+    assert_eq!(detail.plan_used_percent, Some(100));
+    assert_eq!(percent, 0);
+    assert_eq!(detail.extra_label.as_deref(), Some("长期积分"));
+    assert_eq!(detail.extra_value.as_deref(), Some("余 500"));
+    assert_eq!(detail.extra_used_percent, None);
+  }
+
+  #[test]
+  fn cue_quota_all_zero_is_exhausted_with_matching_percent() {
+    // 每日 0/300，长期池 0，total 0 —— 真的用尽
+    let credits = serde_json::json!({
+      "freeCredits": 0,
+      "maxRefreshCredits": 300,
+      "refreshCredits": 0,
+      "totalCredits": 0
+    });
+    let (text, percent, detail) = build_cue_quota(&serde_json::json!({}), Some(&credits), None);
+    let text = text.expect("应给出文案");
+    let detail = detail.expect("应给出明细");
+    assert_eq!(text, "已用尽");
+    assert_eq!(detail.plan_used_percent, Some(100), "文案已用尽时百分比必须是 100，不能是 0");
+    assert_eq!(percent, Some(0));
+    assert_eq!(detail.extra_value.as_deref(), Some("已用完"));
+    assert_eq!(detail.extra_used_percent, Some(100));
+
+    // 另一形态：没有周期上限，只剩 total=0
+    let no_cap = serde_json::json!({ "freeCredits": 0, "totalCredits": 0 });
+    let (text2, percent2, detail2) = build_cue_quota(&serde_json::json!({}), Some(&no_cap), None);
+    assert_eq!(text2.as_deref(), Some("已用尽（剩余 0）"));
+    assert_eq!(percent2, Some(0));
+    assert_eq!(detail2.and_then(|d| d.plan_used_percent), Some(100));
+  }
+
+  #[test]
+  fn cue_quota_without_any_source_returns_all_none() {
+    let (text, percent, detail) = build_cue_quota(&serde_json::json!({}), None, None);
+    assert_eq!(text, None);
+    assert_eq!(percent, None);
+    assert_eq!(detail, None);
+  }
+
+  #[test]
+  fn cue_quota_reads_nested_credits_wrapper() {
+    // gRPC-Gateway 把结果包在 {"credits": {...}} 里，json_num 的递归包裹要能命中
+    let wrapped = serde_json::json!({
+      "credits": {
+        "freeCredits": 1000,
+        "refreshCredits": 300,
+        "maxRefreshCredits": 300,
+        "totalCredits": 1300,
+        "refreshInterval": "daily"
+      }
+    });
+    let (text, percent, detail) = build_cue_quota(&serde_json::json!({}), Some(&wrapped), None);
+    let text = text.expect("包裹形态必须被解析");
+    let detail = detail.expect("包裹形态必须给出明细");
+    assert_eq!(text, "余 1300（每日 300+1000）");
+    assert_eq!(percent, Some(100));
+    assert_eq!(detail.plan_used_percent, Some(0));
+    assert_eq!(detail.extra_value.as_deref(), Some("余 1000"));
+
+    // 同样的包裹出现在 freeQuota 路径（无 credits 时）也应命中
+    let wrapped_free = serde_json::json!({
+      "freeQuota": { "leftQuota": 40, "totalQuota": 100 }
+    });
+    let (t2, p2, d2) = build_cue_quota(&serde_json::json!({}), None, Some(&wrapped_free));
+    assert_eq!(t2.as_deref(), Some("60%（剩余 40）"));
+    assert_eq!(p2, Some(40));
+    assert_eq!(d2.and_then(|d| d.plan_used_percent), Some(60));
+  }
+
+  #[test]
+  fn cue_quota_daily_full_but_longterm_empty_is_not_all_good() {
+    // 每日 300/300 满格，但长期池已经见底 —— 不能整条显示成"一切正常"
+    let credits = serde_json::json!({
+      "freeCredits": 0,
+      "maxRefreshCredits": 300,
+      "refreshCredits": 300,
+      "totalCredits": 300,
+      "refreshInterval": "daily"
+    });
+    let (text, percent, detail) = build_cue_quota(&serde_json::json!({}), Some(&credits), None);
+    let text = text.expect("应给出文案");
+    let detail = detail.expect("应给出明细");
+    assert_eq!(text, "满额（剩余 300）");
+    assert_eq!(percent, Some(100));
+    assert_eq!(detail.plan_used_percent, Some(0));
+    // 长期层必须显式暴露为已用完，而不是被省略
+    assert_eq!(detail.extra_label.as_deref(), Some("长期积分"));
+    assert_eq!(detail.extra_value.as_deref(), Some("已用完"));
+    assert_eq!(detail.extra_used_percent, Some(100));
   }
 }

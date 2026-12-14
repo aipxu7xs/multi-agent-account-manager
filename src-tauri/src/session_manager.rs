@@ -5262,8 +5262,6 @@ pub struct DownloadNoticeEvent {
 struct WarmDesktopEntry {
   account_key: AccountKey,
   view_instance_id: u64,
-  /// webview 创建时刻（wall clock ms）。仅用于把 WebContent 进程按启动时间估算归因到账号。
-  created_ms: u64,
   webview_label: String,
   popup_label: Option<String>,
   paint_ready: bool,
@@ -14354,6 +14352,42 @@ impl SessionManager {
         }
         crate::protocol_client::ProtocolOutcome::NeedsApproval { .. } => Ok(self.get_snapshot().await),
       }
+    } else if key.provider_id.is_custom() {
+      // 自定义网页站点没有协议接口，登录态只能靠隔离容器里的 Cookie 判断：
+      // 有任意非空 Cookie 就认为已登录（页面实际能否用由用户自己看），
+      // 不再落到下面的 Cue 兜底分支 —— 那会把自定义站点当 Cue 处理，
+      // 拉不到任何东西，auth_state 永远停在 logged_out。
+      let logged_in = !cookie_header.trim().is_empty();
+      let mut locked = self.inner.lock().await;
+      if let Some(acc) = locked
+        .store
+        .accounts
+        .iter_mut()
+        .find(|a| a.provider_id == key.provider_id && a.uuid == key.uuid)
+      {
+        let next_state = if logged_in {
+          AuthState::Authenticated
+        } else {
+          AuthState::LoggedOut
+        };
+        if acc.auth_state != next_state {
+          acc.auth_state = next_state;
+          acc.auth_updated_at_ms = now_ms();
+        }
+      }
+      if emit_notice {
+        locked.notice = Some(if logged_in {
+          "已识别到站点登录态".to_string()
+        } else {
+          "该站点尚未登录，请在右侧窗口完成登录".to_string()
+        });
+      }
+      save_store_atomic(&locked.store_path, &locked.store)?;
+      self.mark_store_dirty();
+      let snap = Self::snapshot_from_locked(&locked);
+      drop(locked);
+      self.emit_snapshot(app, &snap);
+      Ok(snap)
     } else {
       self.refresh_cue_account_status(app, &key.uuid).await
     }
@@ -15067,7 +15101,10 @@ impl SessionManager {
         ctx_prompt = Some(format!("{note_prefix}\n\n{base_user}"));
       }
       #[cfg(desktop)]
-      if locked.store.settings.computer_use.enabled && !key.provider_id.is_external() {
+      if locked.store.settings.computer_use.enabled
+        && !key.provider_id.is_external()
+        && crate::desktop_tools::supports_desktop_control_prompt(&key.provider_id)
+      {
         let chat_key = format!("direct:{}:{}", key.provider_id.as_str(), uuid);
         crate::desktop_tools::reset_chat_desktop_session(&chat_key);
         let cu_prefix = crate::desktop_tools::build_desktop_control_prompt();
@@ -17155,6 +17192,83 @@ impl SessionManager {
     Ok(snap)
   }
 
+  /// 彻底删除某个直聊会话（含归档话题），与 clear_direct_chat 的「归档并开新」不同。
+  pub async fn delete_direct_session(
+    self: &Arc<Self>,
+    app: &AppHandle,
+    raw_provider: &str,
+    raw_uuid: &str,
+  ) -> Result<ManagerSnapshot, String> {
+    let provider_id = ProviderId::parse(raw_provider).ok_or_else(|| "无效的服务标识".to_string())?;
+    let uuid = normalize_uuid(raw_uuid).ok_or_else(|| "无效的账号 UUID".to_string())?;
+    let key = AccountKey {
+      provider_id: provider_id.clone(),
+      uuid: uuid.clone(),
+    };
+    if provider_id.is_cue() {
+      self.stop_cue_realtime_listener(&uuid);
+    }
+    if provider_id.is_dot() {
+      self.cancel_dot_watcher(&format!("direct:{uuid}"));
+    }
+    self.invalidate_windows_protocol_cookie_cache(&key);
+    let snap = {
+      let mut locked = self.inner.lock().await;
+      let display_label = if provider_id.is_external() {
+        locked
+          .store
+          .external_agents
+          .iter()
+          .find(|e| e.account_key() == key)
+          .map(|e| e.name.clone())
+          .unwrap_or_else(|| "API / CLI".to_string())
+      } else {
+        resolve_provider(&provider_id)
+          .ok_or_else(|| "未找到对应的服务配置".to_string())?
+          .info
+          .short_name
+      };
+      // 会话记录不存在时按「无可删」处理：accounts.json 缺失/损坏时
+      // load_or_migrate_store 会返回空 store，这里报错会让用户彻底删不掉，
+      // 而本函数是重建该文件的路径之一。所以只做 retain，不做存在性断言。
+      let chats_before = locked.store.cue_direct_chats.clone();
+      let agents_before = locked.store.external_agents.clone();
+      locked.store.cue_direct_chats.retain(|c| {
+        !(c.provider_id.as_ref().unwrap_or(&ProviderId::cue()) == &provider_id
+          && c.account_uuid == uuid)
+      });
+      // 外部成员（API / CLI）的会话行删除时，连带移除它的 agent 记录，
+      // 否则左侧列表删掉了、配置里还留着孤儿条目。
+      if provider_id.is_external() {
+        locked.store.external_agents.retain(|e| e.account_key() != key);
+      }
+      // 清掉与该账号绑定的会话级进程态：小豆待清标记、群聊上下文同步戳、
+      // 页面错误、Cookie 身份提示、上次提交槽位。
+      locked.xiaodou_pending_clear.remove(&key);
+      locked.group_context_synced.retain(|(_, k), _| k != &key);
+      locked.account_page_errors.remove(&key);
+      locked.cookie_identity_hints.remove(&key);
+      if locked.store.last_committed.as_ref() == Some(&key) {
+        locked.store.last_committed = None;
+      }
+      if locked.active_slot.as_ref().is_some_and(|s| s.account_key == key) {
+        locked.active_slot = None;
+      }
+      // 写盘失败要把内存里的两处删除回滚，否则内存与磁盘不一致，
+      // 下次保存会把错误状态顺带写下去。
+      if let Err(err) = save_store_atomic(&locked.store_path, &locked.store) {
+        locked.store.cue_direct_chats = chats_before;
+        locked.store.external_agents = agents_before;
+        return Err(format!("删除会话后写盘失败，已回滚改动：{err}"));
+      }
+      self.mark_store_dirty();
+      locked.notice = Some(format!("已删除 {} 的本地会话记录", display_label));
+      Self::snapshot_from_locked(&locked)
+    };
+    self.emit_snapshot(app, &snap);
+    Ok(snap)
+  }
+
   pub async fn save_prompt_template(
     &self,
     app: &AppHandle,
@@ -18423,8 +18537,13 @@ impl SessionManager {
     };
 
     self.emit_snapshot(app, &prep.3);
-    let cu_prefix = crate::desktop_tools::build_desktop_control_prompt();
-    let full_followup = format!("{cu_prefix}\n\n{}", prep.4);
+    // 托管网页号（Muse）不吃这段协议前缀，续接控电脑回合时同样跳过注入。
+    let full_followup = if crate::desktop_tools::supports_desktop_control_prompt(&key.provider_id) {
+      let cu_prefix = crate::desktop_tools::build_desktop_control_prompt();
+      format!("{cu_prefix}\n\n{}", prep.4)
+    } else {
+      prep.4
+    };
     self.dispatch_direct_turn(
       app,
       key.clone(),
@@ -19612,7 +19731,8 @@ impl SessionManager {
     }
   }
 
-  #[cfg_attr(target_os = "macos", allow(dead_code))]
+  // 只有移动端（#[cfg(mobile)] 的 Cookie 导出分支）会调用，Windows/macOS 桌面上无调用点。
+  #[cfg_attr(any(target_os = "macos", windows), allow(dead_code))]
   fn collect_provider_cookie_urls(spec: &ProviderSpec) -> Vec<Url> {
     let mut urls = Vec::new();
     let mut seen = HashSet::new();
@@ -25320,7 +25440,6 @@ impl SessionManager {
         WarmDesktopEntry {
           account_key: key.clone(),
           view_instance_id,
-          created_ms: now_ms(),
           webview_label: webview_label.clone(),
           popup_label: None,
           paint_ready: false,
@@ -25755,7 +25874,6 @@ impl SessionManager {
         WarmDesktopEntry {
           account_key: key.clone(),
           view_instance_id,
-          created_ms: now_ms(),
           webview_label: webview_label.clone(),
           popup_label: None,
           paint_ready: false,
@@ -31074,7 +31192,10 @@ impl SessionManager {
       None
     };
     #[cfg(desktop)]
-    let desktop_section = if locked.store.settings.computer_use.enabled && !member_key.provider_id.is_external() {
+    let desktop_section = if locked.store.settings.computer_use.enabled
+      && !member_key.provider_id.is_external()
+      && crate::desktop_tools::supports_desktop_control_prompt(&member_key.provider_id)
+    {
       Some(crate::desktop_tools::build_desktop_control_prompt())
     } else {
       None
@@ -34025,7 +34146,7 @@ impl SessionManager {
 
     eprintln!("[smoke] found {} authenticated targets", targets.len());
     for (pid, uuid, alias, tz, proxy, entry_url) in targets {
-      let Ok(url) = Url::parse(&entry_url) else { continue };
+      let Ok(_url) = Url::parse(&entry_url) else { continue };
       let cookie_header = {
         #[cfg(target_os = "macos")]
         {
@@ -38918,7 +39039,6 @@ mod tests {
       WarmDesktopEntry {
         account_key: k1.clone(),
         view_instance_id: vid,
-        created_ms: now_ms(),
         webview_label: "wv-err-test".to_string(),
         popup_label: None,
         paint_ready: true,
@@ -39059,7 +39179,6 @@ mod tests {
       WarmDesktopEntry {
         account_key: key.clone(),
         view_instance_id: vid,
-        created_ms: now_ms(),
         webview_label: "wv-soft-test".to_string(),
         popup_label: None,
         paint_ready: true,
@@ -39269,7 +39388,6 @@ mod tests {
       WarmDesktopEntry {
         account_key: key.clone(),
         view_instance_id: vid,
-        created_ms: now_ms(),
         webview_label: "wv-pingpong".to_string(),
         popup_label: None,
         paint_ready: true,

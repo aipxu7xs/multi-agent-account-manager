@@ -116,6 +116,10 @@ type AccountDraft = {
   timezoneDraft: string;
   cookieDraft?: string;
   cookieImporting?: boolean;
+  /** 本机可选的浏览器配置（来自 list_browser_profiles） */
+  browserProfiles?: Array<{ key: string; browser: string; profile: string }>;
+  browserProfilesLoading?: boolean;
+  browserProfileDraft?: string;
   error?: string;
   saving?: boolean;
   proxyTesting?: boolean;
@@ -4092,6 +4096,8 @@ function renderDesktopChatsTab(state: ManagerSnapshot, query: string): string {
             <div class="wx-chat-sub">
               <span class="wx-chat-preview">${escapeHtml(rawPreview)}</span>
               <button class="wx-pin-btn ${pinned ? "pinned" : ""}" data-desktop-pin-id="${escapeHtml(id)}" title="${pinned ? t("取消置顶") : t("置顶会话")}" type="button">${pinned ? t("已置顶") : t("置顶")}</button>
+              <button class="wx-pin-btn wx-row-del" data-edit-group-id="${escapeHtml(g.id)}" title="${tHtml("编辑群成员与名称")}" type="button">${ICON_EDIT}</button>
+              <button class="wx-pin-btn wx-row-del danger" data-delete-group-id="${escapeHtml(g.id)}" title="${tHtml("删除群聊")}" type="button">${ICON_TRASH}</button>
             </div>
           </div>
         </div>
@@ -4228,6 +4234,7 @@ function renderDesktopChatsTab(state: ManagerSnapshot, query: string): string {
             <div class="wx-chat-sub">
               <span class="wx-chat-preview">${escapeHtml(preview)}</span>
               <button class="wx-pin-btn ${pinned ? "pinned" : ""}" data-desktop-pin-id="${escapeHtml(id)}" title="${pinned ? t("取消置顶") : t("置顶会话")}" type="button">${pinned ? t("已置顶") : t("置顶")}</button>
+              <button class="wx-pin-btn wx-row-del danger" data-delete-ext-session-id="${escapeHtml(ext.id)}" title="${tHtml("删除会话")}" type="button">${ICON_TRASH}</button>
             </div>
           </div>
         </div>
@@ -4309,8 +4316,19 @@ function renderDesktopContactsTab(
   const canReorder =
     modal.kind === "none" && state.conflicts.length === 0 && !busy;
 
-  const sectionsHtml = enabledProviders
-    .map((p, pIdx) => {
+  // 自定义站点可能很多（用户随便加），全部平铺会把这个列表拉得很长。
+  // 这里把所有自定义站点收进一个「自定义站点」二级分组：一级只留一行，
+  // 展开后才列出各站点。内置服务商仍保持各自一级分组。
+  const builtinProviders = enabledProviders.filter((p) => !p.isCustom);
+  const customProviders = enabledProviders.filter((p) => p.isCustom);
+
+  const renderProviderSection = (
+    p: (typeof enabledProviders)[number],
+    pIdx: number,
+    totalCount: number,
+    nested: boolean
+  ) => {
+    {
       const pAccounts = state.accounts.filter((a) => a.providerId === p.id);
       const filtered = q
         ? pAccounts.filter(
@@ -4327,11 +4345,11 @@ function renderDesktopContactsTab(
       const groupKey = `provider:${p.id}`;
       const collapsed = !q && desktopCollapsedGroups.has(groupKey);
       const isSelectedProv = p.id === provider.id;
-      const canReorderProv = !q && canReorder && enabledProviders.length > 1;
+      const canReorderProv = !q && canReorder && !nested && totalCount > 1;
       const canReorderAccs = !q && canReorder && filtered.length > 1;
 
       return `
-        <div class="wx-contact-section ${isSelectedProv ? "current-prov" : ""}">
+        <div class="wx-contact-section ${isSelectedProv ? "current-prov" : ""} ${nested ? "nested-provider-section" : ""}">
           <div class="wx-group-head" data-toggle-desktop-group="${escapeHtml(groupKey)}">
             <span class="wx-chevron">${collapsed ? ICON_CHEVRON_RIGHT : ICON_CHEVRON_DOWN}</span>
             <span class="wx-group-logo-wrap">${renderProviderLogo(p, "wx-group-logo")}</span>
@@ -4340,7 +4358,7 @@ function renderDesktopContactsTab(
             ${canReorderProv ? `
               <div class="reorder-stack section-reorder-stack">
                 <button class="reorder-btn" data-move-provider-id="${escapeHtml(p.id)}" data-move-dir="up" title="${tHtml("上移")}" aria-label="${tHtml("上移")}" type="button" ${pIdx === 0 ? "disabled" : ""}>▲</button>
-                <button class="reorder-btn" data-move-provider-id="${escapeHtml(p.id)}" data-move-dir="down" title="${tHtml("下移")}" aria-label="${tHtml("下移")}" type="button" ${pIdx === enabledProviders.length - 1 ? "disabled" : ""}>▼</button>
+                <button class="reorder-btn" data-move-provider-id="${escapeHtml(p.id)}" data-move-dir="down" title="${tHtml("下移")}" aria-label="${tHtml("下移")}" type="button" ${pIdx === totalCount - 1 ? "disabled" : ""}>▼</button>
               </div>
             ` : ""}
             ${p.isCustom ? `<button class="wx-group-add-btn danger" data-delete-custom-provider="${escapeHtml(p.id)}" title="${tHtml("删除自定义站点「{0}」", escapeHtml(localizeProviderName(p)))}" type="button">${ICON_TRASH}</button>` : ""}
@@ -4407,6 +4425,11 @@ function renderDesktopContactsTab(
                                       <button class="reorder-btn" data-provider-id="${escapeHtml(acc.providerId)}" data-move-uuid="${escapeHtml(acc.uuid)}" data-move-dir="down" title="${tHtml("下移")}" aria-label="${tHtml("下移")}" type="button" ${aIdx === filtered.length - 1 ? "disabled" : ""}>▼</button>
                                     </div>
                                   ` : ""}
+                                  ${
+                                    isMobilePlatform(state.platform)
+                                      ? ""
+                                      : `<button class="wx-row-op-btn" data-provider-id="${escapeHtml(acc.providerId)}" data-quota-refresh-uuid="${escapeHtml(acc.uuid)}" title="${tHtml("刷新此账号额度")}" type="button">${ICON_REFRESH}</button>`
+                                  }
                                   <button class="wx-row-op-btn" data-provider-id="${escapeHtml(acc.providerId)}" data-rename-uuid="${escapeHtml(acc.uuid)}" title="${tHtml("编辑")}" type="button">${ICON_EDIT}</button>
                                   <button class="wx-row-op-btn danger" data-provider-id="${escapeHtml(acc.providerId)}" data-remove-uuid="${escapeHtml(acc.uuid)}" title="${tHtml("移除")}" type="button">${ICON_TRASH}</button>
                                 </div>
@@ -4419,8 +4442,35 @@ function renderDesktopContactsTab(
           }
         </div>
       `;
-    })
+    }
+  };
+
+  const builtinSectionsHtml = builtinProviders
+    .map((p, idx) => renderProviderSection(p, idx, builtinProviders.length, false))
     .join("");
+
+  // 自定义站点聚合成一个可折叠的二级分组
+  const customGroupKey = "provider-group:custom";
+  const customCollapsed = !q && desktopCollapsedGroups.has(customGroupKey);
+  const customSectionsHtml =
+    customProviders.length === 0
+      ? ""
+      : `
+        <div class="wx-contact-section custom-provider-group">
+          <div class="wx-group-head" data-toggle-desktop-group="${escapeHtml(customGroupKey)}">
+            <span class="wx-chevron">${customCollapsed ? ICON_CHEVRON_RIGHT : ICON_CHEVRON_DOWN}</span>
+            <span class="wx-group-logo-wrap"><span class="wx-group-logo custom-group-badge">${tHtml("站")}</span></span>
+            <span class="wx-group-title">${tHtml("自定义站点")}</span>
+            <span class="wx-group-count">${customProviders.length}</span>
+            <button class="wx-group-add-btn" data-desktop-quick-action="custom-provider" title="${tHtml("添加自定义隔离网页站点")}" type="button">${ICON_PLUS}</button>
+          </div>
+          <div class="wx-contact-items custom-provider-items" ${customCollapsed && !q ? "hidden" : ""}>
+            ${customProviders.map((p, idx) => renderProviderSection(p, idx, customProviders.length, true)).join("")}
+          </div>
+        </div>
+      `;
+
+  const sectionsHtml = `${builtinSectionsHtml}${customSectionsHtml}`;
 
   const extAgents = (state.externalAgents ?? []).filter(
     (e) =>
@@ -4518,6 +4568,8 @@ function renderDesktopContactsTab(
                                   <button class="reorder-btn" data-move-group-id="${escapeHtml(g.id)}" data-move-dir="up" title="${tHtml("上移")}" aria-label="${tHtml("上移")}" type="button" ${gIdx === 0 ? "disabled" : ""}>▲</button>
                                   <button class="reorder-btn" data-move-group-id="${escapeHtml(g.id)}" data-move-dir="down" title="${tHtml("下移")}" aria-label="${tHtml("下移")}" type="button" ${gIdx === matchedGroups.length - 1 ? "disabled" : ""}>▼</button>
                                 </div>
+                                <button class="action-icon-btn" data-edit-group-id="${escapeHtml(g.id)}" title="${tHtml("编辑群成员与名称")}" type="button">${ICON_EDIT}</button>
+                                <button class="action-icon-btn danger" data-delete-group-id="${escapeHtml(g.id)}" title="${tHtml("删除群聊")}" type="button">${ICON_TRASH}</button>
                               </div>
                             ` : ""}
                           </div>
@@ -5632,6 +5684,7 @@ function renderDesktopMiddleColumn(state: ManagerSnapshot, provider: ProviderInf
           <input id="desktop-search-input" class="wx-search-input" type="text" placeholder="${placeholder}" value="${escapeHtml(desktopSearchQuery)}" autocomplete="off" />
           ${desktopSearchQuery ? `<button id="desktop-search-clear" class="wx-search-clear" title="${tHtml("清除搜索")}" type="button">×</button>` : ""}
         </div>
+        ${isMobilePlatform(state.platform) ? "" : `<button id="desktop-quota-sync-btn" class="wx-plus-btn" title="${tHtml("刷新全平台额度")}" type="button">${ICON_REFRESH}</button>`}
         <button id="desktop-quick-plus-btn" class="wx-plus-btn ${desktopQuickMenuOpen ? "active" : ""}" title="${tHtml("快速新建 / 管理")}" type="button">${ICON_PLUS}</button>
       </div>
       ${renderDesktopQuickMenu(state)}
@@ -8684,6 +8737,19 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
               </div>
             `}
           </div>
+          ${!creating ? `
+            <div class="cookie-import-section browser-cookie-import">
+              <label class="modal-desc" for="modal-browser-profile-select">${t("从本地浏览器导入登录态")}</label>
+              <div class="browser-cookie-row">
+                <select id="modal-browser-profile-select" class="modal-select" ${saving || modal.cookieImporting ? "disabled" : ""}>
+                  <option value="">${tHtml(accountModal.browserProfilesLoading ? "正在扫描浏览器..." : (accountModal.browserProfiles?.length ?? 0) ? "选择浏览器配置" : "未发现 Chrome / Edge 配置")}</option>
+                  ${(accountModal.browserProfiles ?? []).map((p) => `<option value="${escapeHtml(p.key)}"${accountModal.browserProfileDraft === p.key ? " selected" : ""}>${escapeHtml(`${p.browser} · ${p.profile}`)}</option>`).join("")}
+                </select>
+                <button id="modal-import-browser-cookie-btn" class="btn mini-test-btn" type="button" ${saving || modal.cookieImporting || !accountModal.browserProfileDraft ? "disabled" : ""}>${modal.cookieImporting ? t("读取中...") : t("读取并导入")}</button>
+              </div>
+              <div class="modal-hint">${tHtml("直接复用该浏览器里已登录的会话，无需二次登录。只读取当前站点域名下的 Cookie，不修改原浏览器数据。")}</div>
+            </div>
+          ` : ""}
           ${modal.error ? `<div id="modal-error-box" class="update-error-box" role="alert">${escapeHtml(tBackend(modal.error))}</div>` : ""}
           <div class="modal-footer">
             ${!creating && currentAcc ? `<div class="modal-footer-left"><button id="modal-clear-data-btn" class="btn danger-outline" type="button" ${saving ? "disabled" : ""}>${modal.confirmClear ? t("确认清空？") : t("清空登录缓存")}</button><button class="btn danger-outline" data-provider-id="${escapeHtml(currentAcc.providerId)}" data-remove-uuid="${escapeHtml(currentAcc.uuid)}" type="button" ${saving ? "disabled" : ""}>${tHtml("移除账号")}</button></div>` : ""}
@@ -11870,6 +11936,7 @@ function renderDirectChatShell(state: ManagerSnapshot, cfg: DirectShellConfig): 
           <button id="direct-export-md-btn" class="btn" type="button" title="${tHtml("导出为 Markdown")}" ${allMessages.length === 0 ? "disabled" : ""}>${ICON_EXPORT}</button>
           ${hasTopics ? `<div class="direct-topics-wrap"><button id="direct-topics-toggle-btn" class="btn ${directTopicsOpen ? "primary" : ""}" type="button" title="${tHtml("切换历史话题")}">${ICON_HISTORY}<span>${tHtml("话题({0})", archivedTopics.length)}</span></button>${topicsPopoverHtml}</div>` : ""}
           <button id="cue-direct-new-topic-btn" class="btn" type="button" ${!canNewTopic || cueStageBusy ? "disabled" : ""}>${tHtml("新对话")}</button>
+          <button id="direct-delete-session-btn" class="btn danger" type="button" title="${tHtml("删除该会话")}" ${cueStageBusy ? "disabled" : ""}>${ICON_TRASH}</button>
           ${cfg.extraHeaderActionsHtml}
           ${cfg.logoutBtnHtml ?? ""}
         </div>
@@ -14760,8 +14827,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
     });
   };
 
-  const openAccountSession = async (targetPid: ProviderId, uuid: string) => {
-    if (modal.kind !== "none" || state.conflicts.length > 0) return;
+  const openAccountSession = async (targetPid: ProviderId, uuid: string) => {    if (modal.kind !== "none" || state.conflicts.length > 0) return;
     clearUnreadForTarget(unreadKeyForAccount(targetPid, uuid));
     directTopicsOpen = false;
     if (
@@ -15490,6 +15556,25 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
       if (g) {
         await setModal({ kind: "delete-group", group: g });
       }
+    });
+  });
+
+  document.querySelectorAll<HTMLElement>("[data-delete-ext-session-id]").forEach((btn) => {
+    btn.addEventListener("click", async (ev) => {
+      // 这一行本身也是 [data-desktop-ext-id]，不拦住冒泡会直接切到该会话
+      ev.preventDefault();
+      ev.stopPropagation();
+      const extId = btn.dataset.deleteExtSessionId;
+      if (!extId) return;
+      const ext = (state.externalAgents ?? []).find((x) => x.id === extId);
+      if (!ext) return;
+      const label = ext.name || t("该会话");
+      if (!confirm(t("确定删除「{0}」的会话记录？该操作不可恢复。", label))) return;
+      // 外部成员 id 与账号 uuid 是同一个值，provider 只区分 API / CLI
+      await callCommand("delete_direct_session", {
+        providerId: ext.kind === "local_cli" ? "cli" : "api",
+        uuid: ext.id,
+      });
     });
   });
 
@@ -18653,6 +18738,49 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
     }
   });
 
+  // 额度刷新入口：搜索条上的全平台刷新 + 账号行上的单账号刷新。
+  // 两者都复用后端已有的 trigger_quota_sync，不新增命令。
+  const markQuotaBtnBusy = (btn: HTMLElement | null) => {
+    if (!btn) return () => {};
+    if (btn.classList.contains("is-busy")) return null;
+    btn.classList.add("is-busy");
+    return () => setTimeout(() => btn.classList.remove("is-busy"), 800);
+  };
+  document.querySelector("#desktop-quota-sync-btn")?.addEventListener("click", async () => {
+    const btn = document.querySelector<HTMLElement>("#desktop-quota-sync-btn");
+    const done = markQuotaBtnBusy(btn);
+    if (!done) return;
+    try {
+      const ok = await callCommand("trigger_quota_sync");
+      if (!ok) console.warn("[quota-refresh] trigger_quota_sync 未成功，详情见页面顶部提示");
+    } catch (err) {
+      console.warn("[quota-refresh] trigger_quota_sync 调用异常", err);
+    } finally {
+      done();
+    }
+  });
+  document.querySelectorAll<HTMLElement>("[data-quota-refresh-uuid]").forEach((btn) => {
+    btn.addEventListener("click", async (ev) => {
+      ev.stopPropagation();
+      ev.preventDefault();
+      const providerId = btn.dataset.providerId;
+      const uuid = btn.dataset.quotaRefreshUuid;
+      if (!providerId || !uuid) return;
+      const done = markQuotaBtnBusy(btn);
+      if (!done) return;
+      try {
+        // 单账号刷新走专用命令：只拉这一个账号的登录态与额度，
+        // 不再连带全平台（全平台入口在搜索条上）。
+        const ok = await callCommand("refresh_account_quota", { providerId, uuid });
+        if (!ok) console.warn("[quota-refresh] refresh_account_quota 未成功，详情见页面顶部提示");
+      } catch (err) {
+        console.warn("[quota-refresh] refresh_account_quota 调用异常", err);
+      } finally {
+        done();
+      }
+    });
+  });
+
   const openAddModal = async () => {
     await setModal({ kind: "add", providerId: provider.id, draft: "", proxyDraft: "", proxyViaRelayDraft: false, proxyPoolIdDraft: "", proxyPoolNodeIdDraft: "", timezoneDraft: "", cookieDraft: "" });
   };
@@ -19414,6 +19542,23 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
         });
       });
     });
+    document.querySelector("#direct-delete-session-btn")?.addEventListener("click", () => {
+      // 彻底删掉当前这条单聊会话（不是「新对话」那种归档改名）
+      const target = state.activeAccount;
+      if (!target) return;
+      const rec = state.accounts.find(
+        (a) => a.providerId === target.providerId && a.uuid === target.uuid
+      );
+      const label = rec?.alias || target.uuid;
+      if (!confirm(t("确定删除「{0}」的会话记录？该操作不可恢复。", label))) return;
+      void runCueStageAction(async () => {
+        snapshot = await invoke<ManagerSnapshot>("delete_direct_session", {
+          providerId: target.providerId,
+          uuid: target.uuid,
+        });
+        directTopicsOpen = false;
+      });
+    });
     document.querySelector("#cue-direct-new-topic-btn")?.addEventListener("click", () => {
       directTopicsOpen = false;
       void runCueStageAction(async () => {
@@ -19640,7 +19785,28 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
           timezoneDraft: acc.timezone ?? "",
           cookieDraft: "",
           lightweightChat: Boolean(acc.lightweightChat),
+          browserProfiles: [],
+          browserProfilesLoading: true,
         });
+        // 异步扫描本机浏览器配置，不阻塞弹窗打开
+        void (async () => {
+          try {
+            const profiles = await invoke<Array<{ key: string; browser: string; profile: string }>>(
+              "list_browser_profiles"
+            );
+            if (modal.kind === "rename") {
+              modal.browserProfiles = profiles;
+              modal.browserProfilesLoading = false;
+              render();
+            }
+          } catch {
+            if (modal.kind === "rename") {
+              modal.browserProfiles = [];
+              modal.browserProfilesLoading = false;
+              render();
+            }
+          }
+        })();
       }
     });
   });
@@ -20669,6 +20835,58 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
       if (modal === currentModal && !imported) {
         render();
       }
+    }
+    if (imported && modal === currentModal) {
+      await setModal({ kind: "none" });
+    }
+  });
+
+  // 从账号所属服务商的入口地址取主机名，供浏览器 Cookie 域名匹配使用
+  const accountCookieHost = (acc: AccountRecord): string | null => {
+    const prov = state.providers.find((p) => p.id === acc.providerId);
+    const raw = prov?.entryUrl || prov?.homepageUrl || "";
+    if (!raw) return null;
+    try {
+      return new URL(raw).hostname || null;
+    } catch {
+      return null;
+    }
+  };
+
+  // 从本地浏览器读取登录态：先扫描配置，再按所选配置导入
+  document.querySelector<HTMLSelectElement>("#modal-browser-profile-select")?.addEventListener(
+    "change",
+    (ev) => {
+      if (modal.kind !== "rename") return;
+      modal.browserProfileDraft = (ev.currentTarget as HTMLSelectElement).value || undefined;
+      render();
+    }
+  );
+
+  document.querySelector("#modal-import-browser-cookie-btn")?.addEventListener("click", async () => {
+    const currentModal = modal;
+    if (currentModal.kind !== "rename" || currentModal.saving || currentModal.cookieImporting) return;
+    const profileKey = currentModal.browserProfileDraft;
+    if (!profileKey) return;
+    currentModal.error = undefined;
+    currentModal.saving = true;
+    currentModal.cookieImporting = true;
+    render();
+    let imported = false;
+    try {
+      const host = accountCookieHost(currentModal.account);
+      imported = await callCommand("import_cookies_from_browser", {
+        providerId: currentModal.account.providerId,
+        uuid: currentModal.account.uuid,
+        profileKey,
+        hosts: host ? [host] : [],
+      });
+    } catch (err) {
+      currentModal.error = err instanceof Error ? err.message : String(err);
+    } finally {
+      currentModal.saving = false;
+      currentModal.cookieImporting = false;
+      if (modal === currentModal && !imported) render();
     }
     if (imported && modal === currentModal) {
       await setModal({ kind: "none" });

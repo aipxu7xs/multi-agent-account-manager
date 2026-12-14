@@ -1480,4 +1480,13 @@ export const english = {
   "勾选要显示的平台或分组，使用上下按钮调整先后顺序（「全部」固定在首位）。": "Check tabs to display and adjust order (“All” stays first).",
   "{0} 项": "{0} items",
   "已保存筛选栏设置": "Filter bar preferences saved",
+  "确定删除「{0}」的会话记录？该操作不可恢复。": "Delete the chat history for “{0}”? This cannot be undone.",
+  "该会话": "This conversation",
+  "从本地浏览器导入登录态": "Import sign-in from a local browser",
+  "正在扫描浏览器...": "Scanning browsers...",
+  "选择浏览器配置": "Select a browser profile",
+  "未发现 Chrome / Edge 配置": "No Chrome / Edge profile found",
+  "读取中...": "Reading...",
+  "读取并导入": "Read and import",
+  "直接复用该浏览器里已登录的会话，无需二次登录。只读取当前站点域名下的 Cookie，不修改原浏览器数据。": "Reuse the session already signed in that browser, with no second login. Only cookies for this site's domain are read; the browser's own data is left untouched.",
 } as const;

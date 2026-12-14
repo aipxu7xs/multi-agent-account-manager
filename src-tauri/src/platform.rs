@@ -2433,7 +2433,7 @@ pub async fn read_macos_webview_cookie_records(
   receiver.await.map_err(|_| "读取 WebView Cookie 中断".to_string())?
 }
 
-#[cfg(any(target_os = "macos", test))]
+#[cfg(target_os = "macos")]
 pub fn imported_specs_to_macos_records(
   specs: &[ImportedCookieSpec],
   now_ms: u64,
@@ -3717,7 +3717,7 @@ fn cue_callback_pid_file(app_data_dir: &Path) -> std::path::PathBuf {
   app_data_dir.join("cue-callback-pid")
 }
 
-#[cfg(desktop)]
+#[cfg(all(desktop, target_os = "macos"))]
 fn cue_callback_app_file(app_data_dir: &Path) -> std::path::PathBuf {
   app_data_dir.join("cue-callback-app")
 }

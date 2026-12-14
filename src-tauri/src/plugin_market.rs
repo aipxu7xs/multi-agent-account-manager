@@ -5,7 +5,7 @@
 //! 查询走内存缓存（按文件 mtime 失效），前端只拿分页结果，不把 22MB 丢进 webview。
 
 use serde::{Deserialize, Serialize};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::Mutex;
 use std::time::{Duration, SystemTime};
 
@@ -340,11 +340,6 @@ pub fn plugin_market_categories() -> Result<Vec<MarketCategory>, String> {
     return Err("市场索引为空".to_string());
   };
   Ok(cache.categories.clone())
-}
-
-/// 缓存文件是否存在（供前端判断要不要提示下载）。
-pub fn market_cache_exists() -> bool {
-  Path::new(&cache_path()).is_file()
 }
 
 #[cfg(test)]

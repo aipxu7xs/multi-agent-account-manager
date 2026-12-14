@@ -2,7 +2,7 @@
 
 > 用途：任何新会话读这一份就能接手，不必翻历史。
 > 维护：每次交付后更新「版本」与「已完成 / 待办」两节。
-> 最后更新：0.9.38（A938） · 详细交接见 `design/HANDOFF-v0.9.38.md`
+> 最后更新：0.9.38 · 结构整理轮 · 详细交接见 `design/HANDOFF-v0.9.38.md`、本轮见 `HANDOFF-2026-12-14.md`
 
 ---
 
@@ -29,7 +29,7 @@
 | CFBundleDisplayName | user A938 |
 | Bundle ID | com.ldjx.accountmanager |
 | macOS 已安装 | `/Applications/user.app` |
-| Windows CI | `.github/workflows/windows-build.yml`（手动触发，产 `windows-x64-nsis`） |
+| Windows CI | `.github/workflows/windows-build.yml`（手动触发，产 `windows-x64-nsis`）；已在本机（Windows 11 / `x86_64-pc-windows-msvc`）实编通过，安装包产出路径 `D:\aaa\dist\user_0.9.38_x64-setup.exe` |
 
 ---
 
@@ -87,10 +87,11 @@
 
 | 编号 | 任务 | 优先级 | 说明 |
 |---|---|---|---|
-| W1 | 触发 `windows-build.yml` 跑通 Windows x64 构建与实机流畅度验证 | **P0** | 验证 `v0.9.10 → v0.9.38` 在 `x86_64-pc-windows-msvc` 的编译与运行 |
-| C4 | 收敛 `build_desktop_control_prompt()` 注入范围 | P1 | 避免向 Muse 等会拒答的托管网页号每条消息强塞 `[本地电脑控制协议]` |
-| U2 | Cue 原生单聊顶栏右侧间距微调（`src/styles.css:8980`） | P2 | `padding: 0 52px` 与右上角品牌角存在轻微重叠 |
-| R1 | 清理 `release.yml` 中遗留 `"叠号"` 标题与按平台过滤开关 | P2 | 当前第 87、389 行仍写 `"叠号"` |
+| W1 | 触发 `windows-build.yml` 跑通 Windows x64 构建与实机流畅度验证 | **P0** | 编译/单测/打包 ✅ 全绿；实机流畅度待用户实测 |
+| C4 | 收敛 `build_desktop_control_prompt()` 注入范围 | P1 | ✅ 已完成（`supports_desktop_control_prompt` 守卫，Muse 不再注入） |
+| U2 | Cue 原生单聊顶栏右侧间距微调（`src/styles.css`） | P2 | 已调整右侧留白，待实机确认 |
+| R1 | 清理 `release.yml` 中遗留 `"叠号"` 标题与按平台过滤开关 | P2 | ✅ 本轮完成（release.yml 三处旧名已改为 user）；平台开关现状见下方报告 |
+| S1 | 结构债：拆分单体文件 | P2 | `session_manager.rs` 38828 行、`src/main.ts` 23593 行。URL 策略已抽出为 `session_manager/url_policy.rs`，后续按同样方式继续拆（quota 评估、prompt 构建、cookie 读取） |
 
 详情、避坑与实操建议见 [design/HANDOFF-v0.9.38.md](HANDOFF-v0.9.38.md)。
 
@@ -105,7 +106,7 @@ export PATH="/Users/pxu7xs/.cargo/bin:$PATH"
 export HOME=/Users/pxu7xs
 cd /Users/pxu7xs/Documents/deepseek-harness/default-workspace/multi-agent-account-manager
 
-# 1) 静态检查与单测（基线：tsc 0 / dsh-bridge 20 / cargo lib 179）
+# 1) 静态检查与单测（基线：tsc 0 / dsh-bridge 20 / cargo lib 188 passed · Windows x64 实测）
 NODE_ENV=development npx tsc --noEmit
 node scripts/dsh-bridge/test.mjs
 (cd src-tauri && cargo test --lib)
@@ -115,6 +116,9 @@ env -u CI npm run tauri build -- --target x86_64-apple-darwin --bundles app
 
 # 3) 仅触发 Windows NSIS 打包（GitHub Actions）
 gh workflow run windows-build.yml --ref main
+
+# 4) Windows 本机打包（Windows 11，产出 dist\user_0.9.38_x64-setup.exe）
+npm run tauri build -- --target x86_64-pc-windows-msvc --bundles nsis
 ```
 
 ---

@@ -40,7 +40,10 @@ ${StrLoc}
 
 !define MANUFACTURER "{{manufacturer}}"
 !define PRODUCTNAME "{{product_name}}"
-!define INSTALLDIRNAME "Diehao"
+; 安装目录跟随 productName 走，不再写死历史值 "Diehao"。
+; 写死会让改名后的版本（user）与旧版（叠号）共用同一个 INSTDIR，
+; 于是两个卸载条目并行存在、卸载任意一个都会连带删掉另一个的程序文件。
+!define INSTALLDIRNAME "${PRODUCTNAME}"
 !define VERSION "{{version}}"
 !define VERSIONWITHBUILD "{{version_with_build}}"
 !define HOMEPAGE "{{homepage}}"
@@ -688,8 +691,33 @@ Section WebView2
   ${EndIf}
 SectionEnd
 
+; 清理历史遗留安装（改名前的 "叠号" 等）。
+; 旧版把 INSTALLDIRNAME 写死成 "Diehao"，新版跟随 PRODUCTNAME，
+; 于是旧版的程序文件会留在旧目录里、卸载条目也还在注册表中并存。
+; 这里在安装开始前把这类残留条目摘掉，避免出现两个卸载项共用一份程序文件。
+!macro CleanLegacyUninstallKey LEGACYNAME
+  Push $0
+  Push $1
+  ReadRegStr $1 SHCTX "Software\Microsoft\Windows\CurrentVersion\Uninstall\${LEGACYNAME}" "UninstallString"
+  ${If} $1 != ""
+    ReadRegStr $0 SHCTX "Software\Microsoft\Windows\CurrentVersion\Uninstall\${LEGACYNAME}" "InstallLocation"
+    ; 只在旧版目录与新版本体不同时才摘键，避免误删正在使用的安装记录
+    ${IfNot} $0 == "$INSTDIR"
+      DeleteRegKey SHCTX "Software\Microsoft\Windows\CurrentVersion\Uninstall\${LEGACYNAME}"
+    ${EndIf}
+  ${EndIf}
+  Pop $1
+  Pop $0
+!macroend
+
 Section Install
   SetOutPath $INSTDIR
+
+  ; 先摘掉历史遗留的卸载条目，再做本版安装。
+  ; 旧键名用十六进制转义写，避免模板编码差异把中文键名写坏：
+  ;   $\u53E0$\u53F7 = "叠号"
+  !insertmacro CleanLegacyUninstallKey "$\u53E0$\u53F7"
+  !insertmacro CleanLegacyUninstallKey "Diehao"
 
   !ifmacrodef NSIS_HOOK_PREINSTALL
     !insertmacro NSIS_HOOK_PREINSTALL

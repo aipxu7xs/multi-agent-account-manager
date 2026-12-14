@@ -6051,6 +6051,81 @@ body,
   margin-top: 0;
 }
 
+/* 自定义站点收纳成二级分组，避免一级列表被大量站点拉长 */
+.wx-group-logo.custom-group-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 15px;
+  height: 15px;
+  border-radius: 3px;
+  font-size: 9.5px;
+  font-weight: 700;
+  line-height: 1;
+  letter-spacing: 0;
+  opacity: 0.85;
+  color: var(--wx-text-sub);
+  background: var(--wx-input-bg, rgba(128, 128, 128, 0.14));
+}
+
+.custom-provider-items {
+  padding-left: 14px;
+  border-left: 1px solid var(--border-subtle, rgba(128, 128, 128, 0.18));
+  margin-left: 10px;
+}
+
+.custom-provider-items[hidden] {
+  display: none;
+}
+
+.custom-provider-items > .nested-provider-section {
+  margin-left: 0;
+  padding-left: 0;
+}
+
+.nested-provider-section .wx-group-head {
+  padding-top: 4px;
+  padding-bottom: 4px;
+}
+
+.nested-provider-section .wx-group-title {
+  font-size: 0.94em;
+  font-weight: 500;
+}
+
+/* 从本地浏览器导入登录态 */
+.browser-cookie-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.browser-cookie-row .modal-select {
+  flex: 1 1 200px;
+  min-width: 0;
+}
+
+.browser-cookie-row .mini-test-btn {
+  flex: 0 0 auto;
+  white-space: nowrap;
+}
+
+/* 会话/群聊行尾的删除按钮：默认低对比，悬停才显形，避免视觉噪音 */
+.wx-row-del {
+  opacity: 0;
+  transition: opacity 0.15s ease;
+}
+
+.wx-chat-row:hover .wx-row-del,
+.wx-chat-row:focus-within .wx-row-del {
+  opacity: 1;
+}
+
+.wx-row-del.danger:hover {
+  color: var(--danger, #e05555);
+}
+
 :root[data-theme="dark"] .compact-cookie-textarea {
   background: var(--bg-soft);
   border-color: var(--border-strong);
@@ -8460,6 +8535,20 @@ body,
   color: #fa5151;
 }
 
+/* 额度刷新按钮的短暂忙碌态：复用 icon-spin，禁用重复点击 */
+.wx-plus-btn.is-busy,
+.wx-row-op-btn.is-busy,
+.wx-tool-chip.spinning {
+  cursor: progress;
+  opacity: 0.65;
+}
+
+.wx-plus-btn.is-busy svg,
+.wx-row-op-btn.is-busy svg,
+.wx-tool-chip.spinning svg {
+  animation: icon-spin 0.65s linear infinite;
+}
+
 .wx-contact-empty {
   padding: 8px 16px 8px 34px;
   font-size: 11.5px;
@@ -8969,6 +9058,9 @@ body,
 
 .wx-desktop .group-chat-header,
 .wx-desktop .cue-direct-header {
+  /* 顶栏右侧留白与「品牌角」(.wx-drawer-corner-btn) / Windows 标题栏按钮
+     (.wx-win-controls) 共用同一个变量收口，避免各自硬编码 magic number。 */
+  --wx-stage-header-pr: 54px;
   display: flex;
   flex-direction: row;
   flex-wrap: nowrap;
@@ -8977,14 +9069,15 @@ body,
   gap: 10px;
   height: 52px;
   min-height: 52px;
-  padding: 0 52px 0 var(--wx-stage-header-pl, 16px);
+  padding: 0 var(--wx-stage-header-pr, 54px) 0 var(--wx-stage-header-pl, 16px);
   background: var(--wx-header-bg);
   border-bottom: 1px solid var(--wx-border);
 }
 
 .wx-desktop.is-windows .group-chat-header,
 .wx-desktop.is-windows .cue-direct-header {
-  padding-right: 152px;
+  /* Windows：标题栏按钮组 12+90=102，品牌角右移到 right:112 + 30 = 142，+10 间隙 = 152 */
+  --wx-stage-header-pr: 152px;
 }
 
 .wx-desktop.is-windows .wx-drawer-corner-btn {
