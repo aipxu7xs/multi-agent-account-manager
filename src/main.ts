@@ -15442,6 +15442,11 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
       ) {
         return;
       }
+      // data-wx-drag 大量嵌套（如 wx-stage-header 内含 wx-stage-title-wrap、
+      // wx-rail 内含 wx-rail-brand）。mousedown 会沿祖先冒泡，导致同一批监听器
+      // 里多层同时响应：双击时 toggle_maximize 被调用两次，表现为「放大后立刻缩小」。
+      // 只让离点击目标最近的那一层拖拽区处理，单次点击/双击都只触发一次。
+      if (target?.closest("[data-wx-drag]") !== el) return;
       if (ev.detail === 2) {
         void invoke("window_control", { action: "toggle_maximize" }).catch(() => {});
       } else {

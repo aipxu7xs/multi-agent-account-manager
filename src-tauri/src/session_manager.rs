@@ -7387,9 +7387,12 @@ impl SessionManager {
           .accounts
           .iter()
           .filter(|a| {
-            a.auth_state == AuthState::Authenticated
-              && (a.provider_id.is_cue()
-                || ((a.provider_id.is_xiaodou() || a.provider_id.is_dot()) && a.lightweight_chat))
+            // 自定义站点初始为 LoggedOut，若要求 Authenticated 则永远进不了刷新，
+            // 登录后状态无法自动更新；这里对所有自定义站点都做一次轻量刷新。
+            a.provider_id.is_custom()
+              || (a.auth_state == AuthState::Authenticated
+                && (a.provider_id.is_cue()
+                  || ((a.provider_id.is_xiaodou() || a.provider_id.is_dot()) && a.lightweight_chat)))
           })
           .map(|a| AccountKey {
             provider_id: a.provider_id.clone(),
@@ -8359,7 +8362,10 @@ impl SessionManager {
       #[cfg(not(desktop))]
       let _ = win_cold_summary;
 
-      if created_key.provider_id.is_xiaodou() || created_key.provider_id.is_dot() {
+      if created_key.provider_id.is_xiaodou()
+        || created_key.provider_id.is_dot()
+        || created_key.provider_id.is_custom()
+      {
         let _ = self
           .refresh_lightweight_account_status(app, created_key.clone(), false)
           .await;
@@ -13937,6 +13943,16 @@ impl SessionManager {
       return self.read_xiaodou_cookie_header_for_key(app, key).await;
     }
     let spec = resolve_provider(&key.provider_id).ok_or_else(|| "未找到对应的服务配置".to_string())?;
+
+    // 自定义站点的 OAuth 常常跳转到附加域名登录（用户添加的「附加 OAuth 登录域名」），
+    // 只按入口域名读 Cookie 会漏掉跳转后写入的会话，表现为「明明登录了却显示待登录」。
+    // 改按 cookie_hosts()（入口域名 + 附加域名 + 通配）整体读取。
+    if key.provider_id.is_custom() {
+      return self
+        .read_multi_host_cookie_header(app, key, spec.cookie_hosts())
+        .await;
+    }
+
     #[cfg(target_os = "macos")]
     {
       let url = Url::parse(&spec.info.entry_url).map_err(|_| "服务入口地址无效".to_string())?;
@@ -27014,6 +27030,9 @@ impl SessionManager {
       let mut has_confirmed_auth = false;
       let mut meta_center_probed = false;
       let mut next_delay_ms: Option<u64> = None;
+      // 自定义站点用 Cookie 判登录态，记住上次结果避免每 tick 都写盘。
+      let is_custom_site = key.provider_id.is_custom();
+      let mut last_custom_auth: Option<bool> = None;
       loop {
         if let Some(delay_ms) = next_delay_ms.take() {
           if consecutive_logged_out == 1 || consecutive_page_error == 1 {
@@ -27139,6 +27158,26 @@ impl SessionManager {
             (None, None)
           }
         };
+
+        // 自定义站点的域名是用户任意添加的，内置 IDENTITY_PROBE_JS 的 isPrimary
+        // 白名单不认识它，探针恒返 makeLoading（auth=false / loggedOut=false），
+        // 会一直落到最后的空分支，登录态永不更新。这里改用隔离容器 Cookie 判断：
+        // 只在状态翻转时写一次，避免每 tick 都 save_store。
+        if is_custom_site {
+          let cookie_header = mgr
+            .read_protocol_cookie_header_for_key(&app, &key)
+            .await
+            .unwrap_or_default();
+          let logged_in = !cookie_header.trim().is_empty();
+          if last_custom_auth != Some(logged_in) {
+            last_custom_auth = Some(logged_in);
+            let _ = mgr
+              .refresh_lightweight_account_status(&app, key.clone(), false)
+              .await;
+          }
+          next_delay_ms = Some(if tick_count < 6 { 900 } else { 6500 });
+          continue;
+        }
 
         if probe.is_auth {
           has_confirmed_auth = true;
