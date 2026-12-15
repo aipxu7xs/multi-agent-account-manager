@@ -3077,8 +3077,24 @@ pub fn run() {
     return;
   }
 
-  let builder = tauri::Builder::default()
-    .plugin(tauri_plugin_notification::init());
+  // 单实例插件必须第一个注册：第二次点击 exe / 快捷方式时，不让新进程
+  // 再建一个主窗口（多开 + 弹窗），而是把已存在的主窗口显示并聚焦后退出。
+  #[cfg(desktop)]
+  let builder = tauri::Builder::default().plugin(
+    tauri_plugin_single_instance::init(|app, _argv, _cwd| {
+      use tauri::Manager;
+      if let Some(win) = app.get_window("main") {
+        let _ = win.unminimize();
+        let _ = win.show();
+        let _ = win.set_focus();
+      }
+    }),
+  );
+
+  #[cfg(not(desktop))]
+  let builder = tauri::Builder::default();
+
+  let builder = builder.plugin(tauri_plugin_notification::init());
 
   #[cfg(desktop)]
   let builder = builder

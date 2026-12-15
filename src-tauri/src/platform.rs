@@ -2100,10 +2100,7 @@ pub fn filter_macos_cookie_specs_for_hosts(
     let raw_domain = rec.domain.trim();
     let domain_norm = raw_domain.trim_start_matches('.').to_ascii_lowercase();
     if domain_norm.is_empty()
-      || (!allowed_hosts.is_empty()
-        && !allowed_hosts
-          .iter()
-          .any(|allowed| crate::providers::host_matches(&domain_norm, allowed)))
+      || !crate::providers::cookie_host_matches(&domain_norm, allowed_hosts)
     {
       continue;
     }
@@ -2788,9 +2785,8 @@ fn push_validated_imported_cookie(
   let check_host = domain.trim_start_matches('.');
   if check_host.is_empty()
     || (!crate::providers::host_matches(check_host, &default_clean)
-      && !allowed_hosts
-        .iter()
-        .any(|allowed| crate::providers::host_matches(check_host, allowed)))
+      && !crate::providers::host_matches(&default_clean, check_host)
+      && !crate::providers::cookie_host_matches(check_host, allowed_hosts))
   {
     return;
   }
@@ -3531,8 +3527,7 @@ pub async fn read_windows_cookie_specs(
                 let domain = take_pwstr(raw_domain).to_ascii_lowercase();
                 let host = domain.trim_start_matches('.');
                 if host.is_empty()
-                  || (!allowed_hosts.is_empty()
-                    && !allowed_hosts.iter().any(|allowed| crate::providers::host_matches(host, allowed)))
+                  || !crate::providers::cookie_host_matches(host, &allowed_hosts)
                 {
                   continue;
                 }

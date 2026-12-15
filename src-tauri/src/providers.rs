@@ -430,6 +430,30 @@ pub fn host_matches(host: &str, domain: &str) -> bool {
   host.to_ascii_lowercase().ends_with(&suffix)
 }
 
+/// 读取隔离容器 Cookie 时的域名匹配。
+///
+/// 与「导航白名单」不同：Cookie 常写在父域（如 `.google.com`），
+/// 而自定义站点入口是子域（`www.google.com`）。浏览器会把父域 Cookie 发给子域，
+/// 只做「cookie 是允许域或子域」的单向匹配会把父域 Cookie 全部滤掉，
+/// 表现为「网页已登录但列表显示待登录」。
+/// 因此这里做双向匹配，并支持自定义站点携带的 `*` 通配（放行全部域名）。
+pub fn cookie_host_matches(cookie_domain: &str, allowed_hosts: &[String]) -> bool {
+  if allowed_hosts.is_empty() {
+    return true;
+  }
+  let host = cookie_domain.trim().trim_start_matches('.').to_ascii_lowercase();
+  if host.is_empty() {
+    return false;
+  }
+  allowed_hosts.iter().any(|allowed| {
+    let a = allowed.trim().trim_start_matches('.').to_ascii_lowercase();
+    if a.is_empty() {
+      return false;
+    }
+    a == "*" || host_matches(&host, &a) || host_matches(&a, &host)
+  })
+}
+
 pub(crate) const EMBEDDED_WIDGET_HOSTS: &[&str] = &[
   "challenges.cloudflare.com",
   "turnstile.cloudflare.com",

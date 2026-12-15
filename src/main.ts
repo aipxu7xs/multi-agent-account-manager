@@ -20,6 +20,7 @@ function localizeAccountAlias(alias: string | null | undefined): string {
 }
 import "./styles.css";
 import "./antumi.css";
+import "./theme/redesign.css";
 import type {
   AccountKey,
   AccountRecord,
@@ -1363,6 +1364,55 @@ function clearUnreadForTarget(key: string): boolean {
 function incrementUnreadForTarget(key: string): void {
   unreadCountsMap[key] = (unreadCountsMap[key] ?? 0) + 1;
   saveUnreadCountsMap();
+  markChatActivity(key);
+}
+
+// 聊天列表「最近活动时间」：会话/账号最后一次有新消息或本人发言的时刻。
+// 仅用于排序（有新消息、刚聊过的排前边），存在 localStorage，重启后仍有效。
+const CHAT_ACTIVITY_STORAGE_KEY = "maam_chat_activity_v1";
+const CHAT_ACTIVITY_MAX_ENTRIES = 300;
+let chatActivityAtMap: Record<string, number> = loadChatActivityAtMap();
+
+function loadChatActivityAtMap(): Record<string, number> {
+  try {
+    const raw = localStorage.getItem(CHAT_ACTIVITY_STORAGE_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw) as unknown;
+      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+        const out: Record<string, number> = {};
+        for (const [k, v] of Object.entries(parsed)) {
+          if (typeof v === "number" && Number.isFinite(v) && v > 0) {
+            out[k] = Math.floor(v);
+          }
+        }
+        return out;
+      }
+    }
+  } catch {
+  }
+  return {};
+}
+
+function saveChatActivityAtMap(): void {
+  try {
+    const entries = Object.entries(chatActivityAtMap)
+      .sort((a, b) => b[1] - a[1])
+      .slice(0, CHAT_ACTIVITY_MAX_ENTRIES);
+    chatActivityAtMap = Object.fromEntries(entries);
+    localStorage.setItem(CHAT_ACTIVITY_STORAGE_KEY, JSON.stringify(chatActivityAtMap));
+  } catch {
+  }
+}
+
+/** 记一次活动（发消息 / 收到新消息 / 打开会话），越晚越靠前。 */
+function markChatActivity(key: string): void {
+  if (!key) return;
+  chatActivityAtMap[key] = Date.now();
+  saveChatActivityAtMap();
+}
+
+function chatActivityAt(key: string): number {
+  return chatActivityAtMap[key] ?? 0;
 }
 
 function clearUnreadForActiveSelection(state: ManagerSnapshot | null): boolean {
@@ -3876,16 +3926,25 @@ function renderDesktopQuickMenu(state: ManagerSnapshot): string {
         <span>${tHtml("新建笔记本条目")}</span>
       </button>
       <div class="wx-plus-divider"></div>
-      ${enabledProviders
-        .map(
-          (p) => `
-        <button class="wx-plus-item" data-desktop-quick-add="${escapeHtml(p.id)}" type="button">
-          <span class="wx-plus-icon">${renderProviderLogo(p, "wx-plus-logo")}</span>
-          <span>${tHtml("新增 {0} 账号", escapeHtml(localizeProviderShortName(p)))}</span>
-        </button>
-      `
-        )
-        .join("")}
+      ${
+        enabledProviders.length > 0
+          ? `
+            <div class="wx-plus-section-label">${tHtml("添加账号")}</div>
+            <div class="wx-plus-provider-grid">
+              ${enabledProviders
+                .map(
+                  (p) => `
+                <button class="wx-plus-provider-chip" data-desktop-quick-add="${escapeHtml(p.id)}" title="${tHtml("新增 {0} 账号", escapeHtml(localizeProviderShortName(p)))}" type="button">
+                  <span class="wx-plus-provider-logo">${renderProviderLogo(p, "wx-plus-logo")}</span>
+                  <span class="wx-plus-provider-name">${escapeHtml(localizeProviderShortName(p))}</span>
+                </button>
+              `
+                )
+                .join("")}
+            </div>
+          `
+          : ""
+      }
       <div class="wx-plus-divider"></div>
       <button class="wx-plus-item" data-desktop-quick-action="custom-provider" type="button">
         <span class="wx-plus-icon">${ICON_PLUS}</span>
@@ -3937,7 +3996,9 @@ function buildDefaultChatPlatformFilterPills(state: ManagerSnapshot): ChatFilter
   for (const prov of state.providers) {
     if (!prov.enabled) continue;
     const accs = byProvider.get(prov.id) ?? [];
-    if (prov.isCustom && accs.length === 0) continue;
+    // 没有账号的平台不出现在筛选栏（内置平台此前只判了自定义站点，导致
+    // 未添加过任何账号的 Muse / Instinct / Grok Bot / Hark 也会占位）
+    if (accs.length === 0) continue;
     pills.push({
       id: prov.id,
       label: localizeProviderShortName(prov),
@@ -4080,7 +4141,7 @@ function renderDesktopChatsTab(state: ManagerSnapshot, query: string): string {
       pinned,
       active,
       orderRank: 0,
-      timeMs: lastTs,
+      timeMs: Math.max(lastTs, chatActivityAt(id)),
       html: `
         <div class="wx-chat-row ${active ? "active" : ""} ${pinned ? "pinned" : ""}" data-select-group-id="${escapeHtml(g.id)}">
           <div class="wx-chat-avatar wx-group-avatar-wrap">
@@ -4145,7 +4206,11 @@ function renderDesktopChatsTab(state: ManagerSnapshot, query: string): string {
     } else if (sidebarQuota) {
       preview = lightweight ? t("点击开始对话") : t("点击打开会话");
     }
-    const timeMs = lastDirect?.createdAtMs ?? acc.createdAtMs;
+    const timeMs = Math.max(
+      lastDirect?.createdAtMs ?? 0,
+      acc.createdAtMs,
+      chatActivityAt(id)
+    );
     const timeText = lastDirect ? formatShortTime(lastDirect.createdAtMs) : "";
     const unread = getUnreadCount(unreadKeyForAccount(acc.providerId, acc.uuid));
 
@@ -4209,7 +4274,11 @@ function renderDesktopChatsTab(state: ManagerSnapshot, query: string): string {
       : ext.kind === "openai_api"
         ? ext.model || ext.baseUrl || "OpenAI API"
         : [ext.command, ...ext.args].join(" ") || t("本地 CLI");
-    const timeMs = lastDirect?.createdAtMs ?? ext.createdAtMs;
+    const timeMs = Math.max(
+      lastDirect?.createdAtMs ?? 0,
+      ext.createdAtMs,
+      chatActivityAt(unreadKeyForAccount(pid, ext.id))
+    );
     const timeText = lastDirect ? formatShortTime(lastDirect.createdAtMs) : "";
 
     entries.push({
@@ -4244,9 +4313,10 @@ function renderDesktopChatsTab(state: ManagerSnapshot, query: string): string {
 
   entries.sort((a, b) => {
     if (a.pinned !== b.pinned) return a.pinned ? -1 : 1;
-    if (a.orderRank !== b.orderRank) return a.orderRank - b.orderRank;
-    if (a.orderRank === 0) return b.timeMs - a.timeMs;
-    return 0;
+    // 有动静的排前边：最近有新消息 / 刚发过言的会话（含群聊、账号、外部成员）按时间倒序。
+    // 之前只有群聊（orderRank 0）按时间排，账号之间直接 return 0 保持创建顺序。
+    if (a.timeMs !== b.timeMs) return b.timeMs - a.timeMs;
+    return a.orderRank - b.orderRank;
   });
 
   const searchHits = q
@@ -7379,6 +7449,12 @@ async function callCommand(
       if (myGen !== navSwitchGen) return true;
       snapshot = nextSnap;
       syncViewModeFromSnapshot(snapshot);
+      // 打开会话即视为"最近用过"，聊天列表会把它排到前边
+      if (cmd === "switch_account") {
+        markChatActivity(`acc:${String(args.providerId ?? "")}:${String(args.uuid ?? "")}`);
+      } else if (cmd === "select_group_chat") {
+        markChatActivity(`group:${String(args.groupId ?? "")}`);
+      }
       return true;
     } catch (err) {
       if (myGen === navSwitchGen && snapshot) {
@@ -7398,6 +7474,7 @@ async function callCommand(
     try {
       snapshot = await invoke<ManagerSnapshot>(cmd, args);
       syncViewModeFromSnapshot(snapshot);
+      markChatActivity(`group:${String(args.groupId ?? "")}`);
       return true;
     } catch (err) {
       if (snapshot) {
@@ -8638,6 +8715,8 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
           <div class="modal-title">${title}</div>
           ${creating && targetProviderId === "cue" ? renderCueLoginModePicker(state) : ""}
           <input id="modal-alias-input" class="modal-input" maxlength="60" placeholder="${aliasPlaceholder}" aria-label="${tHtml("备注名称")}" value="${escapeHtml(modal.draft)}" ${saving ? "disabled" : ""} />
+          <details class="modal-details" ${creating ? "" : "open"}>
+            <summary>${tHtml("高级选项：代理 / 时区 / Cookie 导入")}</summary>
           ${supportsProxy ? `
             ${pools.length > 0 ? `
               <label class="modal-desc" for="modal-proxy-pool-select">${tHtml("代理方式（绑定代理池或使用独立代理）")}</label>
@@ -8750,6 +8829,7 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
               <div class="modal-hint">${tHtml("直接复用该浏览器里已登录的会话，无需二次登录。只读取当前站点域名下的 Cookie，不修改原浏览器数据。")}</div>
             </div>
           ` : ""}
+          </details>
           ${modal.error ? `<div id="modal-error-box" class="update-error-box" role="alert">${escapeHtml(tBackend(modal.error))}</div>` : ""}
           <div class="modal-footer">
             ${!creating && currentAcc ? `<div class="modal-footer-left"><button id="modal-clear-data-btn" class="btn danger-outline" type="button" ${saving ? "disabled" : ""}>${modal.confirmClear ? t("确认清空？") : t("清空登录缓存")}</button><button class="btn danger-outline" data-provider-id="${escapeHtml(currentAcc.providerId)}" data-remove-uuid="${escapeHtml(currentAcc.uuid)}" type="button" ${saving ? "disabled" : ""}>${tHtml("移除账号")}</button></div>` : ""}
@@ -10021,6 +10101,7 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
                         </div>
                         <div class="ext-agent-sub">${escapeHtml(cp.entryUrl)}</div>
                       </div>
+                      <button class="mini-btn primary" data-custom-site-add-account="${escapeHtml(cp.id)}" type="button" ${saving ? "disabled" : ""}>${tHtml("+ 账号")}</button>
                       <button class="mini-btn danger" data-delete-custom-provider="${escapeHtml(cp.id)}" type="button" ${saving ? "disabled" : ""}>${tHtml("删除")}</button>
                     </div>
                   `
@@ -18968,6 +19049,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
             content: msg.content,
             attachments: uploadAttachments.length > 0 ? uploadAttachments : undefined,
           });
+          markChatActivity(`acc:${activeDirectPid}:${activeCueUuid}`);
           forceChatScrollBottomKeys.add(directScrollKey);
         } catch (err) {
           cueStageError = String(err);
@@ -19454,6 +19536,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
           content: text,
           attachments: uploadAttachments.length > 0 ? uploadAttachments : undefined,
         });
+        markChatActivity(`acc:${activeDirectPid}:${activeCueUuid}`);
         forceChatScrollBottomKeys.add(directScrollKey);
         cueDirectDrafts[activeDraftKey] = "";
         directAttachedFiles[activeDraftKey] = [];
@@ -22673,6 +22756,8 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
       ev.stopPropagation();
       const providerId = btn.dataset.deleteCustomProvider;
       if (!providerId) return;
+      // 后端已改为不连带删账号：站点下还有账号时会拒绝并返回提示，
+      // 让用户先逐个移除账号（每个账号行有自己的删除按钮）。
       if (modal.kind === "custom-provider") {
         if (modal.saving) return;
         modal.saving = true;
@@ -22692,6 +22777,15 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
       } else {
         await callCommand("delete_custom_provider", { providerId });
       }
+    });
+  });
+
+  document.querySelectorAll<HTMLElement>("[data-custom-site-add-account]").forEach((btn) => {
+    btn.addEventListener("click", async (ev) => {
+      ev.stopPropagation();
+      const targetPid = btn.dataset.customSiteAddAccount as ProviderId | undefined;
+      if (!targetPid) return;
+      await openAddModalForProvider(targetPid);
     });
   });
 
@@ -22988,6 +23082,29 @@ function groupModalVisualSignature(s: ManagerSnapshot): string {
 
 async function bootstrap(): Promise<void> {
   startBackgroundRest();
+  // 屏蔽 WebView 默认的浏览器右键菜单（返回/刷新/另存为/打印/更多工具），
+  // 以及刷新/打印/保存/查看源码快捷键 —— 主界面应当像原生桌面软件，而不是网页。
+  window.addEventListener(
+    "contextmenu",
+    (ev) => {
+      ev.preventDefault();
+    },
+    { capture: true }
+  );
+  window.addEventListener(
+    "keydown",
+    (ev) => {
+      const mod = ev.ctrlKey || ev.metaKey;
+      const key = (ev.key || "").toLowerCase();
+      const isReload = ev.key === "F5" || (mod && key === "r");
+      const isBrowserAction = mod && (key === "p" || key === "s" || key === "u");
+      if (isReload || isBrowserAction) {
+        ev.preventDefault();
+        ev.stopPropagation();
+      }
+    },
+    { capture: true }
+  );
   document.addEventListener(
     "compositionstart",
     () => {
@@ -23462,7 +23579,8 @@ async function bootstrap(): Promise<void> {
   window.addEventListener("resize", handleDesktopLayoutChange);
   window.visualViewport?.addEventListener("resize", handleDesktopLayoutChange);
   void refreshProxyHealth(snapshot.selectedProviderId);
-  if (!isMobilePlatform(snapshot.platform)) {
+  // 只有 macOS 的 WebContent 进程需要外部采样（ps）；Windows 上该命令返回空。
+  if (snapshot.platform === "macos") {
     startAccountMemoryPolling();
   }
   setTimeout(() => {

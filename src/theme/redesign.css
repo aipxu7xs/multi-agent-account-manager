@@ -1,0 +1,317 @@
+/* ============================================================
+   桌面主界面 · 视觉改版（v3 "Claude"）
+   —— 暖米白 + 赤陶橙 + 衬线标题 + 大留白，Claude 式克制排版。
+   只改视觉变量与外观动效，布局结构与交互保持原样（见下方说明）。
+   撤销：删除 main.ts 中 `import "./theme/redesign.css";` 一行。
+
+   注意：曾尝试用 CSS Grid 把左导航挪到顶部，但会与「侧栏折叠 / 窗口
+   控制按钮 / 无边框拖拽」三处交互冲突（折叠无效、控制按钮错位、拖不动），
+   已回退。布局维持原版，只保留配色与动效。
+   ============================================================ */
+
+/* ---------- 1. Claude 语义变量 ---------- */
+:root {
+  color-scheme: light;
+  --bg: #f5f4ef;            /* 暖米白画布 */
+  --surface: #fdfcf9;       /* 卡片/舞台：暖白 */
+  --border: #e8e4dc;        /* 暖灰描边 */
+  --fill: rgb(28 25 23 / 4%);
+  --fill-2: rgb(28 25 23 / 8%);
+  --text: #2b2825;          /* 暖深棕文字 */
+  --text-muted: #6b645c;
+  --text-faint: #a09990;
+  --accent: #c15f3c;        /* Claude 赤陶橙 */
+  --accent-text: #ffffff;
+  --accent-bg: rgb(193 95 60 / 10%);
+  --focus: rgb(193 95 60 / 35%);
+  --ok: #4f7a4d;
+  --warn: #a9761f;
+  --bad: #c0453b;
+
+  --r-xs: 4px;
+  --r-sm: 7px;
+  --r-base: 10px;
+  --r-lg: 16px;
+
+  --font-serif: "Iowan Old Style", "Palatino Linotype", "Songti SC", Georgia, serif;
+  --font-ui: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC",
+    "Helvetica Neue", sans-serif;
+
+  --shadow-sm: 0 1px 3px rgb(43 40 37 / 6%);
+}
+
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --bg: #1c1a18;            /* 暖黑画布 */
+  --surface: #262320;       /* 暖深灰卡片 */
+  --border: #37322d;
+  --fill: rgb(255 255 255 / 5%);
+  --fill-2: rgb(255 255 255 / 9%);
+  --text: #ece7df;
+  --text-muted: #a9a096;
+  --text-faint: #776f66;
+  --accent: #d97a55;
+  --accent-text: #1c1a18;
+  --accent-bg: rgb(217 122 85 / 16%);
+  --focus: rgb(217 122 85 / 40%);
+  --ok: #6ba468;
+  --warn: #d1a04d;
+  --bad: #dc6b60;
+
+  --shadow-sm: 0 1px 3px rgb(0 0 0 / 30%);
+}
+
+.desktop-shell.wx-desktop {
+  font-family: var(--font-ui);
+}
+
+/* ---------- 2. 左侧导航：激活项左侧竖条（竖排布局下的正确位置） ---------- */
+.desktop-shell.wx-desktop .wx-rail {
+  background: var(--surface);
+  border-right: 1px solid var(--border);
+}
+
+.desktop-shell.wx-desktop .wx-rail-btn.active,
+.desktop-shell.wx-desktop .wx-rail-util-btn.active {
+  background: var(--accent-bg) !important;
+  color: var(--accent) !important;
+  box-shadow: inset 2px 0 0 var(--accent);
+}
+
+/* ---------- 3. 搜索框 ---------- */
+.desktop-shell.wx-desktop .wx-search-box {
+  border-radius: var(--r-base);
+  box-shadow: var(--shadow-sm);
+}
+
+/* ---------- 4. 列表行：Claude 呼吸感 + 衬线主标题 ---------- */
+.desktop-shell.wx-desktop .wx-contact-row,
+.desktop-shell.wx-desktop .wx-chat-row {
+  border-radius: var(--r-base);
+  margin: 3px 8px;
+}
+
+.desktop-shell.wx-desktop .wx-contact-name,
+.desktop-shell.wx-desktop .wx-chat-name {
+  font-family: var(--font-serif);
+  font-size: 14.5px;
+  font-weight: 600;
+}
+
+.desktop-shell.wx-desktop .wx-contact-sub,
+.desktop-shell.wx-desktop .wx-chat-preview {
+  color: var(--text-muted);
+  font-size: 11.5px;
+  line-height: 1.45;
+}
+
+.desktop-shell.wx-desktop .wx-group-title,
+.desktop-shell.wx-desktop .wx-group-head {
+  font-family: var(--font-serif);
+  letter-spacing: 0.01em;
+}
+
+.desktop-shell.wx-desktop .wx-contact-avatar,
+.desktop-shell.wx-desktop .wx-chat-avatar {
+  border-radius: 32%;
+}
+
+.desktop-shell.wx-desktop .wx-presence-dot {
+  border: 2px solid var(--surface);
+}
+
+.desktop-shell.wx-desktop .wx-stage,
+.desktop-shell.wx-desktop .wx-detail-drawer {
+  box-shadow: var(--shadow-sm);
+}
+
+.desktop-shell.wx-desktop .wx-group-count {
+  background: var(--fill);
+  color: var(--text-muted);
+  border-radius: 999px;
+}
+
+/* ---------- 5. 主按钮：赤陶橙 ---------- */
+.desktop-shell.wx-desktop .btn.primary,
+.desktop-shell.wx-desktop .wx-pill-btn.primary {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--accent-text);
+  border-radius: var(--r-sm);
+  box-shadow: var(--shadow-sm);
+}
+
+/* ---------- 6. 交互动效（只动 transform/opacity） ---------- */
+@keyframes maam-row-in {
+  from { opacity: 0; transform: translateY(6px); }
+  to   { opacity: 1; transform: translateY(0); }
+}
+.desktop-shell.wx-desktop .wx-contact-items .wx-contact-row,
+.desktop-shell.wx-desktop .wx-chat-list .wx-chat-row {
+  animation: maam-row-in 0.26s var(--ease-out, cubic-bezier(0.2, 0.7, 0.3, 1)) both;
+}
+.desktop-shell.wx-desktop .wx-contact-items .wx-contact-row:nth-child(2),
+.desktop-shell.wx-desktop .wx-chat-list .wx-chat-row:nth-child(2) { animation-delay: 0.025s; }
+.desktop-shell.wx-desktop .wx-contact-items .wx-contact-row:nth-child(3),
+.desktop-shell.wx-desktop .wx-chat-list .wx-chat-row:nth-child(3) { animation-delay: 0.05s; }
+.desktop-shell.wx-desktop .wx-contact-items .wx-contact-row:nth-child(4),
+.desktop-shell.wx-desktop .wx-chat-list .wx-chat-row:nth-child(4) { animation-delay: 0.075s; }
+
+.desktop-shell.wx-desktop .wx-contact-row,
+.desktop-shell.wx-desktop .wx-chat-row {
+  transition: background 0.16s ease, transform 0.16s ease;
+}
+.desktop-shell.wx-desktop .wx-contact-row:hover,
+.desktop-shell.wx-desktop .wx-chat-row:hover {
+  transform: translateX(2px);
+}
+
+.desktop-shell.wx-desktop .wx-rail-btn {
+  transition: background 0.16s ease, color 0.16s ease;
+}
+.desktop-shell.wx-desktop .wx-rail-btn.active > svg {
+  animation: maam-pop 0.28s ease-out;
+}
+@keyframes maam-pop {
+  0%   { transform: scale(0.8); }
+  60%  { transform: scale(1.12); }
+  100% { transform: scale(1); }
+}
+
+.desktop-shell.wx-desktop button {
+  transition: background 0.14s ease, color 0.14s ease,
+              transform 0.14s ease, box-shadow 0.14s ease, filter 0.14s ease;
+}
+
+@keyframes maam-bubble-in {
+  from { opacity: 0; transform: translateY(8px) scale(0.985); }
+  to   { opacity: 1; transform: translateY(0) scale(1); }
+}
+.desktop-shell.wx-desktop .group-bubble,
+.desktop-shell.wx-desktop .wx-bubble {
+  animation: maam-bubble-in 0.24s ease-out both;
+}
+
+@keyframes maam-modal-in {
+  from { opacity: 0; transform: translateY(10px) scale(0.985); }
+  to   { opacity: 1; transform: translateY(0) scale(1); }
+}
+.desktop-shell.wx-desktop .inline-modal {
+  animation: maam-modal-in 0.22s ease-out both;
+}
+@keyframes maam-drawer-in {
+  from { opacity: 0; transform: translateX(16px); }
+  to   { opacity: 1; transform: translateX(0); }
+}
+.desktop-shell.wx-desktop .wx-detail-drawer {
+  animation: maam-drawer-in 0.26s ease-out both;
+}
+
+@keyframes maam-toast-in {
+  from { opacity: 0; transform: translateY(-12px); }
+  to   { opacity: 1; transform: translateY(0); }
+}
+.desktop-shell.wx-desktop .wx-top-toast {
+  animation: maam-toast-in 0.28s ease-out both;
+}
+
+@keyframes maam-breathe {
+  0%, 100% { opacity: 1; }
+  50%      { opacity: 0.55; }
+}
+.desktop-shell.wx-desktop .wx-presence-dot.online {
+  animation: maam-breathe 2.6s ease-in-out infinite;
+}
+
+.desktop-shell.wx-desktop .wx-quota-bar > i {
+  transition: width 0.5s var(--ease-out, ease-out);
+}
+
+/* 滚动条 */
+.desktop-shell.wx-desktop ::-webkit-scrollbar { width: 8px; height: 8px; }
+.desktop-shell.wx-desktop ::-webkit-scrollbar-thumb {
+  background: var(--fill-2);
+  border-radius: 999px;
+}
+.desktop-shell.wx-desktop ::-webkit-scrollbar-thumb:hover { background: var(--text-faint); }
+.desktop-shell.wx-desktop ::-webkit-scrollbar-track { background: transparent; }
+
+/* ---------- 7. 减少动效 ---------- */
+@media (prefers-reduced-motion: reduce) {
+  .desktop-shell.wx-desktop *,
+  .desktop-shell.wx-desktop *::before,
+  .desktop-shell.wx-desktop *::after {
+    animation: none !important;
+    transition: none !important;
+  }
+}
+
+/* ---------- 8. 快捷菜单：平台选择改紧凑网格 ----------
+   原先「新增 XX 账号」每行一条，平台一多菜单拉得很长；
+   改成小图标 + 简称的网格，一屏放下。 */
+.desktop-shell.wx-desktop .wx-plus-menu {
+  width: 248px;
+}
+.wx-plus-section-label {
+  font-size: 11px;
+  color: var(--text-muted);
+  padding: 2px 10px 2px;
+}
+.wx-plus-provider-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 4px;
+  padding: 1px 4px 2px;
+}
+.wx-plus-provider-chip {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  min-height: 50px;
+  padding: 6px 4px;
+  border: none;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text);
+  cursor: pointer;
+  transition: background 0.14s ease, transform 0.14s ease;
+}
+.wx-plus-provider-chip:hover {
+  background: var(--fill);
+}
+.wx-plus-provider-chip:active {
+  transform: scale(0.97);
+}
+.wx-plus-provider-logo {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+.wx-plus-provider-name {
+  max-width: 100%;
+  font-size: 11px;
+  line-height: 1.2;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* 新增账号弹窗：高级选项折叠，减少弹窗长度 */
+.modal-details {
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 2px 10px 6px;
+  margin: 2px 0;
+  background: var(--fill);
+}
+.modal-details > summary {
+  cursor: pointer;
+  padding: 8px 2px;
+  font-size: 12px;
+  color: var(--text-muted);
+  user-select: none;
+}
+.modal-details > summary::marker { color: var(--text-faint); }
+.modal-details[open] > summary { margin-bottom: 4px; }

@@ -7424,6 +7424,7 @@ impl SessionManager {
         mgr_periodic
           .run_cloud_auto_push(&app_periodic, false)
           .await;
+
       }
     });
 
@@ -14375,6 +14376,7 @@ impl SessionManager {
       // 拉不到任何东西，auth_state 永远停在 logged_out。
       let logged_in = !cookie_header.trim().is_empty();
       let mut locked = self.inner.lock().await;
+      let mut changed = false;
       if let Some(acc) = locked
         .store
         .accounts
@@ -14389,7 +14391,17 @@ impl SessionManager {
         if acc.auth_state != next_state {
           acc.auth_state = next_state;
           acc.auth_updated_at_ms = now_ms();
+          changed = true;
         }
+      }
+      // 认证成功时清掉残留的页面错误：前端「异常/登录态失效」由 pageError 触发，
+      // 优先级高于 authState。不清的话即使 Cookie 已恢复，列表仍显示「待登录/失效」。
+      if logged_in && locked.account_page_errors.remove(&key).is_some() {
+        changed = true;
+      }
+      // 状态没变化就不写盘、不发快照，避免周期任务每轮都写。
+      if !changed && !emit_notice {
+        return Ok(Self::snapshot_from_locked(&locked));
       }
       if emit_notice {
         locked.notice = Some(if logged_in {
@@ -18937,8 +18949,6 @@ impl SessionManager {
   ) -> Result<ManagerSnapshot, String> {
     let provider_id =
       ProviderId::parse(raw_provider_id).filter(|p| p.is_custom()).ok_or_else(|| "无效的自定义站点标识".to_string())?;
-    #[cfg(desktop)]
-    let mut closed_keys = Vec::new();
     let snap = {
       let mut locked = self.inner.lock().await;
       let Some(pos) = locked
@@ -18949,38 +18959,20 @@ impl SessionManager {
       else {
         return Err("未找到目标自定义站点".to_string());
       };
+      // 不再连带删除账号：账号有自己的删除入口（列表行上的「移除」）。
+      // 站点下还有账号时直接拒绝删除，避免把已配置好的会话一起抹掉。
+      let owned_count = locked
+        .store
+        .accounts
+        .iter()
+        .filter(|a| a.provider_id == provider_id)
+        .count();
+      if owned_count > 0 {
+        return Err(format!(
+          "该站点下还有 {owned_count} 个账号，请先删除这些账号（每个账号行有移除按钮），再删除站点"
+        ));
+      }
       let removed = locked.store.custom_providers.remove(pos);
-      let mut dropped_keys = Vec::new();
-      locked.store.accounts.retain(|a| {
-        if a.provider_id == provider_id {
-          dropped_keys.push(AccountKey {
-            provider_id: a.provider_id.clone(),
-            uuid: a.uuid.clone(),
-          });
-          false
-        } else {
-          true
-        }
-      });
-      for k in &dropped_keys {
-        if !locked.store.pending_cleanup.contains(k) {
-          locked.store.pending_cleanup.push(k.clone());
-        }
-        if locked.store.last_committed.as_ref() == Some(k) {
-          locked.store.last_committed = None;
-        }
-        locked.account_page_errors.remove(k);
-        locked.cookie_identity_hints.remove(k);
-        #[cfg(desktop)]
-        if let Some(entry) = locked.warm_pool.remove(k) {
-          closed_keys.push((k.clone(), entry));
-        }
-      }
-      for group in &mut locked.store.group_chats {
-        group.members.retain(|m| m.provider_id != provider_id);
-        group.member_roles.retain(|mr| mr.member.provider_id != provider_id);
-        group.thread_bindings.retain(|tb| tb.member.provider_id != provider_id);
-      }
       locked.last_active_per_provider.remove(&provider_id);
       if locked
         .active_slot
@@ -19000,10 +18992,6 @@ impl SessionManager {
       locked.notice = Some(format!("已删除自定义站点「{}」", removed.name));
       Self::snapshot_from_locked(&locked)
     };
-    #[cfg(desktop)]
-    for (_, entry) in closed_keys {
-      Self::close_warm_entry(app, entry);
-    }
     self.retry_pending_cleanups(app).await;
     self.emit_snapshot(app, &snap);
     Ok(snap)
